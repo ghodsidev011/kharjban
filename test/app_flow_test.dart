@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hesabdar/app.dart';
-import 'package:hesabdar/core/utils/jalali.dart';
-import 'package:hesabdar/state/app_state.dart';
+import 'package:kharjban/app.dart';
+import 'package:kharjban/core/utils/jalali.dart';
+import 'package:kharjban/state/app_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -31,7 +31,7 @@ void main() {
     });
     await tester.pumpWidget(ChangeNotifierProvider<AppState>.value(
       value: env.state,
-      child: const HesabdarApp(),
+      child: const KharjbanApp(),
     ));
     await tester.pumpAndSettle();
   }

@@ -39,7 +39,7 @@ class BackupService {
     final temp = await getTemporaryDirectory();
     final now = DateTime.now();
     final stamp = '${now.year}${_two(now.month)}${_two(now.day)}-${_two(now.hour)}${_two(now.minute)}';
-    final file = File(p.join(temp.path, 'hesabdar-backup-$stamp.json'));
+    final file = File(p.join(temp.path, 'kharjban-backup-$stamp.json'));
     await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data), flush: true);
     return file;
   }
@@ -80,19 +80,19 @@ class BackupService {
     final temp = await getTemporaryDirectory();
     final now = DateTime.now();
     final stamp = '${now.year}${_two(now.month)}${_two(now.day)}-${_two(now.hour)}${_two(now.minute)}';
-    final file = File(p.join(temp.path, 'hesabdar-transactions-$stamp.csv'));
+    final file = File(p.join(temp.path, 'kharjban-transactions-$stamp.csv'));
     await file.writeAsString(csv, flush: true);
     return file;
   }
 
   Future<void> shareFile(File file, {required String text}) async {
-    await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: text, subject: 'حساب‌دار'));
+    await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: text, subject: 'خرج‌بان'));
   }
 
   /// انتخاب فایل پشتیبان توسط کاربر و بازیابی آن. در صورت انصراف null برمی‌گرداند.
   Future<int?> pickAndRestore() async {
     final picked = await FilePicker.pickFile(
-      dialogTitle: 'انتخاب فایل پشتیبان حساب‌دار',
+      dialogTitle: 'انتخاب فایل پشتیبان خرج‌بان',
       type: FileType.custom,
       allowedExtensions: const ['json'],
     );

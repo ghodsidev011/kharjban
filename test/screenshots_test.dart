@@ -3,8 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hesabdar/app.dart';
-import 'package:hesabdar/state/app_state.dart';
+import 'package:kharjban/app.dart';
+import 'package:kharjban/state/app_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -48,7 +48,7 @@ void main() {
       key: boundaryKey,
       child: ChangeNotifierProvider<AppState>.value(
         value: env.state,
-        child: const HesabdarApp(),
+        child: const KharjbanApp(),
       ),
     ));
     await tester.pumpAndSettle();
@@ -165,5 +165,32 @@ void main() {
     await pumpApp(tester);
     await capture(tester, '10_home_dark');
     await env.state.setThemeMode('light');
+  });
+
+  testWidgets('۱۱ اسپلش با نام جدید', (tester) async {
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3.0;
+    tester.view.padding = const FakeViewPadding(top: 141, bottom: 102);
+    tester.view.viewPadding = const FakeViewPadding(top: 141, bottom: 102);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+    });
+    // وضعیت بارگذاری‌نشده تا صفحهٔ اسپلش با نام «خرج‌بان» نمایش داده شود.
+    final loadingState = AppState(repository: env.repository, notificationsEnabled: false);
+    await tester.pumpWidget(RepaintBoundary(
+      key: boundaryKey,
+      child: ChangeNotifierProvider<AppState>.value(
+        value: loadingState,
+        child: const KharjbanApp(),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    await capture(tester, '11_splash');
+    // توقف انیمیشن چرخ بارگذاری پیش از پایان تست
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

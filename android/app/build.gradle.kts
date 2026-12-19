@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "ir.hesabdar.hesabdar"
+    namespace = "ir.rooyaa.kharjban"
     // افزونهٔ اعلان‌ها به Android SDK 37 نیاز دارد.
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
@@ -17,7 +17,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "ir.hesabdar.hesabdar"
+        applicationId = "ir.rooyaa.kharjban"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

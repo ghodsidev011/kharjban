@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import '../core/utils/jalali.dart';
 
-// مدل‌های دادهٔ حساب‌دار. همهٔ مبالغ به «تومان» و عدد صحیح هستند.
+// مدل‌های دادهٔ خرج‌بان. همهٔ مبالغ به «تومان» و عدد صحیح هستند.
 
 int _int(dynamic v, [int fallback = 0]) {
   if (v == null) return fallback;

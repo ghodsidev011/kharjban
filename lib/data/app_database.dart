@@ -14,7 +14,7 @@ class AppDatabase {
   Future<Database>? _opening;
 
   static const int schemaVersion = 1;
-  static const String fileName = 'hesabdar.db';
+  static const String fileName = 'kharjban.db';
 
   bool get isCustom => path != null || factory != null;
 

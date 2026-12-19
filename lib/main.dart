@@ -11,5 +11,5 @@ Future<void> main() async {
   final repository = FinanceRepository(AppDatabase.instance);
   final state = AppState(repository: repository);
   await state.init();
-  runApp(ChangeNotifierProvider<AppState>.value(value: state, child: const HesabdarApp()));
+  runApp(ChangeNotifierProvider<AppState>.value(value: state, child: const KharjbanApp()));
 }

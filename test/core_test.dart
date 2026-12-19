@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hesabdar/core/utils/jalali.dart';
-import 'package:hesabdar/core/utils/persian.dart';
-import 'package:hesabdar/core/utils/validators.dart';
-import 'package:hesabdar/services/lock_service.dart';
+import 'package:kharjban/core/utils/jalali.dart';
+import 'package:kharjban/core/utils/persian.dart';
+import 'package:kharjban/core/utils/validators.dart';
+import 'package:kharjban/services/lock_service.dart';
 
 void main() {
   group('تبدیل تاریخ شمسی', () {
@@ -94,7 +94,7 @@ void main() {
     test('یکسان‌سازی متن و برچسب‌ها', () {
       expect(Fa.normalizeText('  كتابِ  علي  '), 'کتاب علی');
       // نیم‌فاصله به فاصله تبدیل می‌شود تا جستجو ساده‌تر باشد.
-      expect(Fa.normalizeText('حساب‌دار'), 'حساب دار');
+      expect(Fa.normalizeText('خرج‌بان'), 'خرج بان');
       expect(Fa.parseTags('خرید، خانه, خرید,  سفر '), ['خرید', 'خانه', 'سفر']);
       expect(Fa.parseTags(''), isEmpty);
     });

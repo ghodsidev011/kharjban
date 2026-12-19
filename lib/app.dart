@@ -6,14 +6,14 @@ import 'screens/lock/lock_screen.dart';
 import 'screens/shell/main_shell.dart';
 import 'state/app_state.dart';
 
-class HesabdarApp extends StatelessWidget {
-  const HesabdarApp({super.key});
+class KharjbanApp extends StatelessWidget {
+  const KharjbanApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     final themeMode = context.select<AppState, ThemeMode>((s) => s.themeMode);
     return MaterialApp(
-      title: 'حساب‌دار',
+      title: 'خرج‌بان',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
@@ -112,7 +112,7 @@ class _SplashScreen extends StatelessWidget {
               ),
               const SizedBox(height: 18),
               const Text(
-                'حساب‌دار',
+                'خرج‌بان',
                 style: TextStyle(fontFamily: 'Vazirmatn', fontSize: 30, fontWeight: FontWeight.w800, color: Colors.white),
               ),
               const SizedBox(height: 6),

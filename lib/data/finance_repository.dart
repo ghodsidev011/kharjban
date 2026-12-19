@@ -445,7 +445,7 @@ class FinanceRepository {
   Future<Map<String, dynamic>> exportData() async {
     final d = await db.database;
     final data = <String, dynamic>{
-      'format': 'hesabdar-backup',
+      'format': 'kharjban-backup',
       'schema_version': AppDatabase.schemaVersion,
       'exported_at': DateTime.now().toIso8601String(),
     };
@@ -462,8 +462,8 @@ class FinanceRepository {
 
   /// اعتبارسنجی سبک فایل پشتیبان پیش از بازیابی.
   static void validateBackup(Map<String, dynamic> data) {
-    if (data['format'] != 'hesabdar-backup') {
-      throw const AppException('این فایل، پشتیبان معتبر حساب‌دار نیست.');
+    if (data['format'] != 'kharjban-backup') {
+      throw const AppException('این فایل، پشتیبان معتبر خرج‌بان نیست.');
     }
     final version = data['schema_version'];
     if (version is! int || version > AppDatabase.schemaVersion) {

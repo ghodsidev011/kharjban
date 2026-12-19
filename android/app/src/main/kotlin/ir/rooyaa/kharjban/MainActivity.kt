@@ -1,4 +1,4 @@
-package ir.hesabdar.hesabdar
+package ir.rooyaa.kharjban
 
 import io.flutter.embedding.android.FlutterFragmentActivity
 

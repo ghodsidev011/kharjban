@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hesabdar/core/utils/jalali.dart';
-import 'package:hesabdar/core/utils/validators.dart';
-import 'package:hesabdar/data/models.dart';
-import 'package:hesabdar/state/app_state.dart';
-import 'package:hesabdar/data/finance_repository.dart';
+import 'package:kharjban/core/utils/jalali.dart';
+import 'package:kharjban/core/utils/validators.dart';
+import 'package:kharjban/data/models.dart';
+import 'package:kharjban/state/app_state.dart';
+import 'package:kharjban/data/finance_repository.dart';
 
 import 'support/test_helpers.dart';
 
@@ -441,7 +441,7 @@ void main() {
       await state.enableLock('2468');
 
       final backup = await state.repository.exportData();
-      expect(backup['format'], 'hesabdar-backup');
+      expect(backup['format'], 'kharjban-backup');
       expect(backup['schema_version'], 1);
       for (final table in ['accounts', 'categories', 'transactions', 'budgets', 'debts', 'debt_payments', 'goals', 'goal_contributions', 'recurring']) {
         expect(backup[table], isA<List>(), reason: table);

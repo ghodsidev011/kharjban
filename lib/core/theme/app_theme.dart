@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// هویت بصری حساب‌دار: سبزآبی عمیق، طلایی گرم و کارت‌های نرم.
+/// هویت بصری خرج‌بان: سبزآبی عمیق، طلایی گرم و کارت‌های نرم.
 class AppColors {
   AppColors._();
 

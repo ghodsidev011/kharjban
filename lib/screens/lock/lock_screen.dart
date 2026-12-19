@@ -84,7 +84,7 @@ class _LockScreenState extends State<LockScreen> {
   Future<void> _biometric() async {
     if (_checkingBiometric || _cooldown > 0) return;
     setState(() => _checkingBiometric = true);
-    final ok = await BiometricService.authenticate('برای ورود به حساب‌دار هویت خود را تأیید کنید');
+    final ok = await BiometricService.authenticate('برای ورود به خرج‌بان هویت خود را تأیید کنید');
     if (!mounted) return;
     setState(() => _checkingBiometric = false);
     if (ok) widget.onUnlocked();

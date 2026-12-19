@@ -1,6 +1,6 @@
-import 'package:hesabdar/core/utils/jalali.dart';
-import 'package:hesabdar/data/models.dart';
-import 'package:hesabdar/state/app_state.dart';
+import 'package:kharjban/core/utils/jalali.dart';
+import 'package:kharjban/data/models.dart';
+import 'package:kharjban/state/app_state.dart';
 
 /// دادهٔ نمونهٔ واقع‌نما برای اسکرین‌شات‌ها و تست جریان‌ها.
 class DemoData {

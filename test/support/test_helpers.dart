@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:hesabdar/data/app_database.dart';
-import 'package:hesabdar/data/finance_repository.dart';
-import 'package:hesabdar/state/app_state.dart';
+import 'package:kharjban/data/app_database.dart';
+import 'package:kharjban/data/finance_repository.dart';
+import 'package:kharjban/state/app_state.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// محیط آزمایشی: پایگاه دادهٔ درون‌حافظه‌ای SQLite با موتور FFI.

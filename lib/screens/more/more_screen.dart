@@ -188,7 +188,7 @@ class MoreScreen extends StatelessWidget {
                       child: Icon(Icons.account_balance_wallet_rounded, size: 17, color: context.colors.primary),
                     ),
                     const SizedBox(width: 7),
-                    Text('حساب‌دار', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
+                    Text('خرج‌بان', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                   ],
                 ),
                 const SizedBox(height: 6),

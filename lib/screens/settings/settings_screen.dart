@@ -157,7 +157,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final service = BackupService(state.repository);
       final file = await service.createJsonBackup();
-      await service.shareFile(file, text: 'پشتیبان کامل حساب‌دار');
+      await service.shareFile(file, text: 'پشتیبان کامل خرج‌بان');
       if (mounted) showAppSnack(context, 'فایل پشتیبان کامل ساخته شد.');
     } catch (_) {
       if (mounted) showAppSnack(context, 'ساخت فایل پشتیبان ممکن نشد.', error: true);
@@ -172,7 +172,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final service = BackupService(state.repository);
       final file = await service.createCsvExport();
-      await service.shareFile(file, text: 'خروجی تراکنش‌های حساب‌دار (CSV)');
+      await service.shareFile(file, text: 'خروجی تراکنش‌های خرج‌بان (CSV)');
       if (mounted) showAppSnack(context, 'فایل CSV تراکنش‌ها ساخته شد.');
     } catch (_) {
       if (mounted) showAppSnack(context, 'ساخت خروجی CSV ممکن نشد.', error: true);
@@ -424,7 +424,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   ListTile(
                     leading: _tileIcon(context, Icons.account_balance_wallet_rounded, AppColors.brand),
-                    title: Text('حساب‌دار', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
+                    title: Text('خرج‌بان', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                     subtitle: Text(
                       'نسخهٔ ۱٫۰٫۰ • مدیریت مالی شخصی آفلاین',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
