@@ -1,0 +1,406 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/utils/jalali.dart';
+import '../core/utils/validators.dart';
+import '../data/finance_repository.dart';
+import '../data/models.dart';
+import '../services/lock_service.dart';
+import '../services/notification_service.dart';
+
+/// وضعیت مرکزی برنامه: داده‌های پایگاه داده، تنظیمات و محاسبات مالی.
+class AppState extends ChangeNotifier {
+  AppState({
+    required this.repository,
+    NotificationService? notifications,
+    this.notificationsEnabled = true,
+  }) : _notifications = notifications ?? NotificationService.instance;
+
+  final FinanceRepository repository;
+  final NotificationService _notifications;
+  final bool notificationsEnabled;
+
+  List<Account> _accounts = const [];
+  List<Category> _categories = const [];
+  List<Txn> _txns = const [];
+  List<Budget> _budgets = const [];
+  List<Debt> _debts = const [];
+  List<DebtPayment> _debtPayments = const [];
+  List<Goal> _goals = const [];
+  List<GoalContribution> _contributions = const [];
+  List<Recurring> _recurring = const [];
+  Map<String, String> _settings = const {};
+  Map<int, Account> _accountIndex = const {};
+  Map<int, Category> _categoryIndex = const {};
+
+  bool _loading = true;
+  String? _loadError;
+
+  bool get loading => _loading;
+  String? get loadError => _loadError;
+
+  // -------------------------------------------------------------------------
+  // بارگذاری
+  // -------------------------------------------------------------------------
+
+  Future<void> init() async {
+    _loading = true;
+    _loadError = null;
+    notifyListeners();
+    try {
+      await repository.init();
+      _apply(await repository.loadAll());
+      if (notificationsEnabled) {
+        await _notifications.init();
+        await _notifications.syncAll(_recurring);
+      }
+    } catch (e) {
+      _loadError = e.toString();
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> reload() async {
+    _apply(await repository.loadAll());
+    notifyListeners();
+  }
+
+  void _apply(AppData data) {
+    _accounts = data.accounts;
+    _categories = data.categories;
+    _txns = data.txns;
+    _budgets = data.budgets;
+    _debts = data.debts;
+    _debtPayments = data.debtPayments;
+    _goals = data.goals;
+    _contributions = data.contributions;
+    _recurring = data.recurring;
+    _settings = data.settings;
+    _accountIndex = {for (final a in _accounts) if (a.id != null) a.id!: a};
+    _categoryIndex = {for (final c in _categories) if (c.id != null) c.id!: c};
+  }
+
+  Future<T> _mutate<T>(Future<T> Function() action, {bool syncNotifications = false}) async {
+    final result = await action();
+    await reload();
+    if (syncNotifications && notificationsEnabled) {
+      await _notifications.syncAll(_recurring);
+    }
+    return result;
+  }
+
+  // -------------------------------------------------------------------------
+  // دسترسی به داده‌ها
+  // -------------------------------------------------------------------------
+
+  List<Account> get accounts => _accounts;
+  List<Account> get activeAccounts => _accounts.where((a) => !a.archived).toList();
+  List<Category> get categories => _categories;
+  List<Txn> get transactions => _txns;
+  List<Budget> get budgets => _budgets;
+  List<Debt> get debts => _debts;
+  List<DebtPayment> get debtPayments => _debtPayments;
+  List<Goal> get goals => _goals;
+  List<GoalContribution> get contributions => _contributions;
+  List<Recurring> get recurringList => _recurring;
+  List<Recurring> get activeRecurring => _recurring.where((r) => r.active).toList();
+  Map<String, String> get settings => _settings;
+
+  Account? accountById(int? id) => id == null ? null : _accountIndex[id];
+  Category? categoryById(int? id) => id == null ? null : _categoryIndex[id];
+  Txn? txnById(int id) {
+    for (final t in _txns) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  Debt? debtById(int id) {
+    for (final d in _debts) {
+      if (d.id == id) return d;
+    }
+    return null;
+  }
+
+  Goal? goalById(int id) {
+    for (final g in _goals) {
+      if (g.id == id) return g;
+    }
+    return null;
+  }
+
+  List<Category> categoriesOfType(String type, {bool rootsOnly = false}) => _categories
+      .where((c) => c.type == type && !c.archived && (!rootsOnly || c.parentId == null))
+      .toList();
+
+  List<Category> childrenOf(int parentId) =>
+      _categories.where((c) => c.parentId == parentId && !c.archived).toList();
+
+  bool categoryHasChildren(int id) => _categories.any((c) => c.parentId == id);
+
+  List<int> categorySubtreeIds(int id) {
+    final ids = <int>[id];
+    var frontier = <int>[id];
+    while (frontier.isNotEmpty) {
+      final next = <int>[];
+      for (final c in _categories) {
+        if (c.parentId != null && frontier.contains(c.parentId) && c.id != null && !ids.contains(c.id)) {
+          ids.add(c.id!);
+          next.add(c.id!);
+        }
+      }
+      frontier = next;
+    }
+    return ids;
+  }
+
+  String categoryPath(Category? c) {
+    if (c == null) return 'بدون دسته';
+    final parent = categoryById(c.parentId);
+    return parent == null ? c.name : '${parent.name} / ${c.name}';
+  }
+
+  String accountName(int? id) => accountById(id)?.name ?? 'حساب حذف‌شده';
+
+  // -------------------------------------------------------------------------
+  // محاسبات مالی
+  // -------------------------------------------------------------------------
+
+  /// موجودی حساب با احتساب همهٔ تراکنش‌ها. [excludeTxnId] برای ویرایش تراکنش.
+  int accountBalance(int id, {int? excludeTxnId}) {
+    final account = accountById(id);
+    var balance = account?.initialBalance ?? 0;
+    for (final t in _txns) {
+      if (t.id != null && t.id == excludeTxnId) continue;
+      if (t.accountId == id) {
+        if (t.isIncome) {
+          balance += t.amount;
+        } else {
+          // هزینه یا انتقال از مبدأ
+          balance -= t.amount;
+        }
+      } else if (t.isTransfer && t.toAccountId == id) {
+        balance += t.amount;
+      }
+    }
+    return balance;
+  }
+
+  int get totalBalance => activeAccounts.fold(0, (sum, a) => sum + accountBalance(a.id!));
+
+  int incomeInMonth(int jy, int jm) {
+    var total = 0;
+    for (final t in _txns) {
+      if (!t.isIncome || !_inJalaliMonth(t.date, jy, jm)) continue;
+      total += t.amount;
+    }
+    return total;
+  }
+
+  int expenseInMonth(int jy, int jm) {
+    var total = 0;
+    for (final t in _txns) {
+      if (!t.isExpense || !_inJalaliMonth(t.date, jy, jm)) continue;
+      total += t.amount;
+    }
+    return total;
+  }
+
+  int txnNetInMonth(int jy, int jm) => incomeInMonth(jy, jm) - expenseInMonth(jy, jm);
+
+  bool _inJalaliMonth(DateTime date, int jy, int jm) {
+    final j = JalaliDate.fromDateTime(date);
+    return j.year == jy && j.month == jm;
+  }
+
+  int spentForCategory(int categoryId, int jy, int jm) {
+    final ids = categorySubtreeIds(categoryId).toSet();
+    var total = 0;
+    for (final t in _txns) {
+      if (t.isExpense && t.categoryId != null && ids.contains(t.categoryId) && _inJalaliMonth(t.date, jy, jm)) {
+        total += t.amount;
+      }
+    }
+    return total;
+  }
+
+  List<Budget> budgetsForMonth(int jy, int jm) =>
+      _budgets.where((b) => b.jy == jy && b.jm == jm).toList();
+
+  int budgetSpent(Budget budget) => spentForCategory(budget.categoryId, budget.jy, budget.jm);
+
+  double budgetRatio(Budget budget) => budget.amount <= 0 ? 0 : budgetSpent(budget) / budget.amount;
+
+  /// جمع هزینه‌های بدون دسته در یک ماه.
+  int uncategorizedExpenseInMonth(int jy, int jm) {
+    var total = 0;
+    for (final t in _txns) {
+      if (t.isExpense && t.categoryId == null && _inJalaliMonth(t.date, jy, jm)) total += t.amount;
+    }
+    return total;
+  }
+
+  int debtPaid(int debtId) {
+    var total = 0;
+    for (final p in _debtPayments) {
+      if (p.debtId == debtId) total += p.amount;
+    }
+    return total;
+  }
+
+  int debtRemaining(Debt debt) => math.max(0, debt.totalAmount - debtPaid(debt.id ?? 0));
+
+  double debtProgress(Debt debt) => debt.totalAmount <= 0 ? 0 : (debtPaid(debt.id ?? 0) / debt.totalAmount).clamp(0.0, 1.0);
+
+  List<DebtPayment> paymentsForDebt(int debtId) => _debtPayments.where((p) => p.debtId == debtId).toList();
+
+  int get totalReceivableOutstanding => _debts
+      .where((d) => d.isReceivable && !d.archived)
+      .fold(0, (sum, d) => sum + debtRemaining(d));
+
+  int get totalPayableOutstanding =>
+      _debts.where((d) => !d.isReceivable && !d.archived).fold(0, (sum, d) => sum + debtRemaining(d));
+
+  int goalSaved(int goalId) {
+    var total = 0;
+    for (final c in _contributions) {
+      if (c.goalId == goalId) total += c.amount;
+    }
+    return total;
+  }
+
+  double goalProgress(Goal goal) {
+    if (goal.targetAmount <= 0) return 0;
+    return (goalSaved(goal.id ?? 0) / goal.targetAmount).clamp(0.0, 1.0);
+  }
+
+  List<GoalContribution> contributionsForGoal(int goalId) =>
+      _contributions.where((c) => c.goalId == goalId).toList();
+
+  /// خالص دارایی: موجودی حساب‌ها + طلب‌های وصول‌نشده − بدهی‌های پرداخت‌نشده.
+  int get netWorth => totalBalance + totalReceivableOutstanding - totalPayableOutstanding;
+
+  // -------------------------------------------------------------------------
+  // تنظیمات و قفل
+  // -------------------------------------------------------------------------
+
+  String get userName {
+    final name = _settings['user_name']?.trim();
+    return (name == null || name.isEmpty) ? 'دوست من' : name;
+  }
+
+  ThemeMode get themeMode {
+    switch (_settings['theme_mode']) {
+      case 'light':
+        return ThemeMode.light;
+      case 'dark':
+        return ThemeMode.dark;
+      default:
+        return ThemeMode.system;
+    }
+  }
+
+  String get themeModeValue => _settings['theme_mode'] ?? 'system';
+
+  Future<void> setThemeMode(String mode) => _mutate(() => repository.setSetting('theme_mode', mode));
+
+  Future<void> setUserName(String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty) throw const AppException('نام نمی‌تواند خالی باشد.');
+    if (clean.length > 30) throw const AppException('نام نباید بیشتر از ۳۰ نویسه باشد.');
+    await _mutate(() => repository.setSetting('user_name', clean));
+  }
+
+  bool get lockEnabled => _settings['lock_enabled'] == '1';
+  bool get biometricEnabled => _settings['biometric_enabled'] == '1' && lockEnabled;
+  int get pinLength => (int.tryParse(_settings['pin_length'] ?? '') ?? 4).clamp(4, 6);
+
+  Future<void> enableLock(String pin) async {
+    final error = Validators.pin(pin);
+    if (error != null) throw AppException(error);
+    final salt = PinHasher.generateSalt();
+    final hash = PinHasher.hash(pin, salt);
+    await _mutate(() async {
+      await repository.setSetting('pin_salt', salt);
+      await repository.setSetting('pin_hash', hash);
+      await repository.setSetting('pin_length', pin.length.toString());
+      await repository.setSetting('lock_enabled', '1');
+    });
+  }
+
+  Future<void> changePin(String newPin) async {
+    final error = Validators.pin(newPin);
+    if (error != null) throw AppException(error);
+    final salt = PinHasher.generateSalt();
+    final hash = PinHasher.hash(newPin, salt);
+    await _mutate(() async {
+      await repository.setSetting('pin_salt', salt);
+      await repository.setSetting('pin_hash', hash);
+      await repository.setSetting('pin_length', newPin.length.toString());
+    });
+  }
+
+  bool verifyPin(String pin) {
+    final salt = _settings['pin_salt'];
+    final hash = _settings['pin_hash'];
+    if (salt == null || hash == null) return false;
+    return PinHasher.verify(pin, salt, hash);
+  }
+
+  Future<void> disableLock() async {
+    await _mutate(() async {
+      await repository.setSetting('lock_enabled', null);
+      await repository.setSetting('pin_hash', null);
+      await repository.setSetting('pin_salt', null);
+      await repository.setSetting('pin_length', null);
+      await repository.setSetting('biometric_enabled', null);
+    });
+  }
+
+  Future<void> setBiometric(bool enabled) async {
+    await _mutate(() => repository.setSetting('biometric_enabled', enabled ? '1' : null));
+  }
+
+  // -------------------------------------------------------------------------
+  // عملیات داده
+  // -------------------------------------------------------------------------
+
+  Future<int> saveAccount(Account account) => _mutate(() => repository.saveAccount(account));
+  Future<void> deleteAccount(int id) => _mutate(() => repository.deleteAccount(id));
+
+  Future<int> saveCategory(Category category) => _mutate(() => repository.saveCategory(category));
+  Future<void> deleteCategory(int id) => _mutate(() => repository.deleteCategory(id));
+
+  Future<int> saveTransaction(Txn txn) => _mutate(() => repository.saveTransaction(txn));
+  Future<void> deleteTransaction(int id) => _mutate(() => repository.deleteTransaction(id));
+
+  Future<int> saveBudget(Budget budget) => _mutate(() => repository.saveBudget(budget));
+  Future<void> deleteBudget(int id) => _mutate(() => repository.deleteBudget(id));
+  Future<int> copyBudgets(int fromJy, int fromJm, int toJy, int toJm) =>
+      _mutate(() => repository.copyBudgets(fromJy, fromJm, toJy, toJm));
+
+  Future<int> saveDebt(Debt debt) => _mutate(() => repository.saveDebt(debt));
+  Future<void> deleteDebt(int id) => _mutate(() => repository.deleteDebt(id));
+  Future<int> addDebtPayment(DebtPayment payment) => _mutate(() => repository.addDebtPayment(payment));
+  Future<void> deleteDebtPayment(int id) => _mutate(() => repository.deleteDebtPayment(id));
+
+  Future<int> saveGoal(Goal goal) => _mutate(() => repository.saveGoal(goal));
+  Future<void> deleteGoal(int id) => _mutate(() => repository.deleteGoal(id));
+  Future<int> addContribution(GoalContribution contribution) =>
+      _mutate(() => repository.addContribution(contribution));
+  Future<void> deleteContribution(int id) => _mutate(() => repository.deleteContribution(id));
+
+  Future<int> saveRecurring(Recurring recurring) =>
+      _mutate(() => repository.saveRecurring(recurring), syncNotifications: true);
+  Future<void> deleteRecurring(int id) =>
+      _mutate(() => repository.deleteRecurring(id), syncNotifications: true);
+  Future<int> postRecurring(Recurring recurring, DateTime date) =>
+      _mutate(() => repository.postRecurring(recurring, date), syncNotifications: true);
+  Future<void> skipRecurring(Recurring recurring) =>
+      _mutate(() => repository.skipRecurring(recurring), syncNotifications: true);
+
+  Future<void> reloadAll() => reload();
+}

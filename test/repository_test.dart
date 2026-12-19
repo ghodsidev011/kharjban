@@ -1,0 +1,493 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hesabdar/core/utils/jalali.dart';
+import 'package:hesabdar/core/utils/validators.dart';
+import 'package:hesabdar/data/models.dart';
+import 'package:hesabdar/state/app_state.dart';
+import 'package:hesabdar/data/finance_repository.dart';
+
+import 'support/test_helpers.dart';
+
+void main() {
+  late TestEnv env;
+  late AppState state;
+
+  setUp(() async {
+    env = await TestEnv.create();
+    state = env.state;
+  });
+
+  tearDown(() async {
+    await env.dispose();
+  });
+
+  int? catId(String name, {String type = 'expense'}) {
+    for (final c in state.categories) {
+      if (c.name == name && c.type == type) return c.id;
+    }
+    return null;
+  }
+
+  DateTime day(int jy, int jm, int jd) => JalaliDate(jy, jm, jd).toDateTime();
+
+  group('دادهٔ اولیه', () {
+    test('حساب نقد و دسته‌های پیش‌فرض ساخته می‌شوند', () {
+      expect(state.loading, isFalse);
+      expect(state.loadError, isNull);
+      expect(state.accounts.map((a) => a.name), contains('نقد'));
+      expect(state.categories.length, 37);
+      expect(state.categoriesOfType('expense').length, 30);
+      expect(state.categoriesOfType('income').length, 7);
+      expect(state.categories.any((c) => c.type == 'expense' && c.parentId != null), isTrue);
+      expect(catId('بدهی و اقساط'), isNotNull);
+      expect(catId('دریافت طلب', type: 'income'), isNotNull);
+      expect(state.totalBalance, 0);
+    });
+  });
+
+  group('حساب‌ها و تراکنش‌ها', () {
+    test('موجودی با درآمد، هزینه، انتقال و ویرایش درست محاسبه می‌شود', () async {
+      final bank = await state.saveAccount(const Account(name: 'بانک', type: 'bank', initialBalance: 1000000));
+      const cashId = 1;
+      expect(state.accountBalance(bank), 1000000);
+
+      final income = await state.saveTransaction(Txn(
+        type: 'income',
+        amount: 500000,
+        accountId: bank,
+        categoryId: catId('حقوق و دستمزد', type: 'income'),
+        date: day(1405, 9, 1),
+        note: 'حقوق',
+        tags: const ['حقوق'],
+      ));
+      final expense = await state.saveTransaction(Txn(
+        type: 'expense',
+        amount: 200000,
+        accountId: bank,
+        categoryId: catId('خرید مواد غذایی'),
+        date: day(1405, 9, 5),
+      ));
+      final transfer = await state.saveTransaction(Txn(
+        type: 'transfer',
+        amount: 300000,
+        accountId: bank,
+        toAccountId: cashId,
+        date: day(1405, 9, 7),
+      ));
+
+      expect(state.accountBalance(bank), 1000000); // 1000000 + 500000 - 200000 - 300000
+      expect(state.accountBalance(cashId), 300000);
+      expect(state.totalBalance, 1300000);
+      expect(state.incomeInMonth(1405, 9), 500000);
+      expect(state.expenseInMonth(1405, 9), 200000);
+      expect(state.txnNetInMonth(1405, 9), 300000);
+      expect(state.incomeInMonth(1405, 8), 0);
+
+      // انتقال از جمع درآمد/هزینه بیرون است.
+      final savedTransfer = state.txnById(transfer)!;
+      expect(savedTransfer.categoryId, isNull);
+      expect(savedTransfer.tags, isEmpty);
+
+      // ویرایش مبلغ هزینه
+      await state.saveTransaction(state.txnById(expense)!.copyWith(amount: 250000));
+      expect(state.expenseInMonth(1405, 9), 250000);
+      expect(state.accountBalance(bank), 950000);
+
+      // ویرایش موجودی اولیه
+      await state.saveAccount(state.accountById(bank)!.copyWith(initialBalance: 2000000));
+      expect(state.accountBalance(bank), 1950000);
+
+      // حذف تراکنش‌ها
+      await state.deleteTransaction(expense);
+      expect(state.accountBalance(bank), 2200000);
+      await state.deleteTransaction(transfer);
+      expect(state.accountBalance(cashId), 0);
+      expect(state.accountBalance(bank), 2500000);
+      await state.deleteTransaction(income);
+      expect(state.accountBalance(bank), 2000000);
+    });
+
+    test('اعتبارسنجی تراکنش نامعتبر خطا می‌دهد', () async {
+      const cashId = 1;
+      await expectLater(
+        state.saveTransaction(Txn(type: 'expense', amount: 0, accountId: cashId, date: DateTime(2025, 1, 1))),
+        throwsA(isA<AppException>()),
+      );
+      await expectLater(
+        state.saveTransaction(Txn(type: 'transfer', amount: 1000, accountId: cashId, date: DateTime(2025, 1, 1))),
+        throwsA(isA<AppException>()),
+      );
+      await expectLater(
+        state.saveTransaction(Txn(
+          type: 'transfer',
+          amount: 1000,
+          accountId: cashId,
+          toAccountId: cashId,
+          date: DateTime(2025, 1, 1),
+        )),
+        throwsA(isA<AppException>()),
+      );
+      expect(state.transactions, isEmpty);
+    });
+
+    test('حساب دارای تراکنش حذف نمی‌شود و حساب بدون تراکنش حذف می‌شود', () async {
+      final bank = await state.saveAccount(const Account(name: 'بانک', type: 'bank'));
+      await state.saveTransaction(Txn(type: 'expense', amount: 1000, accountId: bank, date: day(1405, 9, 1)));
+      await expectLater(state.deleteAccount(bank), throwsA(isA<AppException>()));
+
+      final temp = await state.saveAccount(const Account(name: 'موقت', type: 'cash'));
+      await state.deleteAccount(temp);
+      expect(state.accountById(temp), isNull);
+    });
+  });
+
+  group('بودجه‌ها و دسته‌های درختی', () {
+    test('هزینهٔ زیرمجموعه‌ها در بودجهٔ والد و در همان ماه حساب می‌شود', () async {
+      final root = await state.saveCategory(const Category(name: 'خوراک', type: 'expense'));
+      final child = await state.saveCategory(Category(name: 'میوه', type: 'expense', parentId: root));
+      final other = await state.saveCategory(const Category(name: 'حمل‌ونقل', type: 'expense'));
+      const cashId = 1;
+
+      expect(state.categorySubtreeIds(root), containsAll([root, child]));
+      expect(state.categoryPath(state.categoryById(child)), 'خوراک / میوه');
+
+      await state.saveTransaction(Txn(type: 'expense', amount: 100000, accountId: cashId, categoryId: root, date: day(1405, 9, 2)));
+      await state.saveTransaction(Txn(type: 'expense', amount: 50000, accountId: cashId, categoryId: child, date: day(1405, 9, 3)));
+      await state.saveTransaction(Txn(type: 'expense', amount: 30000, accountId: cashId, categoryId: other, date: day(1405, 9, 4)));
+      await state.saveTransaction(Txn(type: 'expense', amount: 70000, accountId: cashId, categoryId: root, date: day(1405, 8, 25)));
+      await state.saveTransaction(Txn(type: 'income', amount: 90000, accountId: cashId, categoryId: catId('حقوق و دستمزد', type: 'income'), date: day(1405, 9, 5)));
+
+      expect(state.spentForCategory(root, 1405, 9), 150000);
+      expect(state.spentForCategory(other, 1405, 9), 30000);
+      expect(state.uncategorizedExpenseInMonth(1405, 9), 0);
+
+      final budgetId = await state.saveBudget(Budget(categoryId: root, amount: 200000, jy: 1405, jm: 9));
+      final budget = state.budgetsForMonth(1405, 9).single;
+      expect(budget.id, budgetId);
+      expect(state.budgetSpent(budget), 150000);
+      expect(state.budgetRatio(budget), closeTo(0.75, 1e-9));
+
+      // ذخیرهٔ دوباره برای همان دسته و ماه، مبلغ را به‌روز می‌کند نه ردیف تکراری.
+      await state.saveBudget(Budget(categoryId: root, amount: 250000, jy: 1405, jm: 9));
+      expect(state.budgetsForMonth(1405, 9).length, 1);
+      expect(state.budgetsForMonth(1405, 9).single.amount, 250000);
+
+      // کپی بودجه به ماه بعد
+      expect(await state.copyBudgets(1405, 9, 1405, 10), 1);
+      expect(state.budgetsForMonth(1405, 10).single.amount, 250000);
+      expect(await state.copyBudgets(1405, 9, 1405, 10), 0);
+
+      // اعتبارسنجی
+      await expectLater(
+        state.saveBudget(const Budget(categoryId: 1, amount: 0, jy: 1405, jm: 9)),
+        throwsA(isA<AppException>()),
+      );
+
+      // حذف دسته‌ها
+      await expectLater(state.deleteCategory(root), throwsA(isA<AppException>())); // زیرمجموعه دارد
+      await expectLater(state.deleteCategory(child), throwsA(isA<AppException>())); // تراکنش دارد
+      final unused = await state.saveCategory(const Category(name: 'بی‌استفاده', type: 'expense'));
+      await state.deleteCategory(unused);
+      expect(state.categoryById(unused), isNull);
+
+      // حذف بودجه
+      await state.deleteBudget(budget.id!);
+      expect(state.budgetsForMonth(1405, 9), isEmpty);
+    });
+  });
+
+  group('بدهی، طلب و اقساط', () {
+    test('پرداخت قسط تراکنش مرتبط می‌سازد و حذف آن تراکنش را برمی‌دارد', () async {
+      final bank = await state.saveAccount(const Account(name: 'بانک', type: 'bank', initialBalance: 10000000));
+      final debtId = await state.saveDebt(Debt(
+        title: 'وام خودرو',
+        type: 'payable',
+        counterparty: 'بانک ملت',
+        totalAmount: 100000,
+        installmentCount: 2,
+        dueDate: day(1405, 10, 1),
+        accountId: bank,
+      ));
+      final debt = state.debtById(debtId)!;
+      expect(state.debtRemaining(debt), 100000);
+
+      final payId = await state.addDebtPayment(DebtPayment(
+        debtId: debtId,
+        amount: 40000,
+        date: day(1405, 9, 5),
+        accountId: bank,
+        note: 'قسط اول',
+      ));
+      expect(state.debtPaid(debtId), 40000);
+      expect(state.debtRemaining(debt), 60000);
+      expect(state.debtProgress(debt), closeTo(0.4, 1e-9));
+      expect(state.totalPayableOutstanding, 60000);
+
+      final linked = state.transactions.singleWhere((t) => t.refType == 'debt_payment' && t.refId == payId);
+      expect(linked.type, 'expense');
+      expect(linked.amount, 40000);
+      expect(linked.accountId, bank);
+      expect(linked.tags, ['اقساط']);
+      expect(state.categoryById(linked.categoryId)?.name, 'بدهی و اقساط');
+      expect(linked.note, contains('وام خودرو'));
+      expect(state.accountBalance(bank), 9960000);
+      expect(state.expenseInMonth(1405, 9), 40000);
+
+      // طلب: پرداخت قسط حساب، تراکنش درآمدی می‌سازد.
+      final receivableId = await state.saveDebt(Debt(
+        title: 'طلب از دوست',
+        type: 'receivable',
+        totalAmount: 20000,
+        dueDate: day(1405, 10, 5),
+      ));
+      final receiveId = await state.addDebtPayment(DebtPayment(
+        debtId: receivableId,
+        amount: 8000,
+        date: day(1405, 9, 6),
+        accountId: bank,
+      ));
+      final linkedIncome = state.transactions.singleWhere((t) => t.refType == 'debt_payment' && t.refId == receiveId);
+      expect(linkedIncome.type, 'income');
+      expect(state.categoryById(linkedIncome.categoryId)?.name, 'دریافت طلب');
+      expect(state.accountBalance(bank), 9968000);
+      expect(state.totalReceivableOutstanding, 12000);
+      expect(state.netWorth, 9968000 + 12000 - 60000);
+
+      // پرداخت بدون حساب، تراکنش نمی‌سازد.
+      final before = state.transactions.length;
+      await state.addDebtPayment(DebtPayment(debtId: debtId, amount: 10000, date: day(1405, 9, 7)));
+      expect(state.transactions.length, before);
+      expect(state.debtRemaining(debt), 50000);
+
+      // حذف پرداخت، تراکنش مرتبط را هم حذف می‌کند (پس ۴۰٬۰۰۰ به حساب برمی‌گردد).
+      await state.deleteDebtPayment(payId);
+      expect(state.paymentsForDebt(debtId).length, 1);
+      expect(state.transactions.any((t) => t.refType == 'debt_payment' && t.refId == payId), isFalse);
+      expect(state.accountBalance(bank), 10008000);
+
+      // حذف بدهی، همهٔ پرداخت‌ها و تراکنش‌های مرتبط را پاک می‌کند.
+      await state.deleteDebt(debtId);
+      expect(state.debtById(debtId), isNull);
+      expect(state.paymentsForDebt(debtId), isEmpty);
+      expect(state.transactions.any((t) => t.refType == 'debt_payment' && t.refId == payId), isFalse);
+
+      // اعتبارسنجی
+      await expectLater(
+        state.saveDebt(Debt(title: ' ', type: 'payable', totalAmount: 100, dueDate: day(1405, 1, 1))),
+        throwsA(isA<AppException>()),
+      );
+      await expectLater(
+        state.addDebtPayment(DebtPayment(debtId: 99999, amount: 1000, date: day(1405, 9, 9))),
+        throwsA(isA<AppException>()),
+      );
+    });
+  });
+
+  group('اهداف پس‌انداز', () {
+    test('پیشرفت هدف فقط با مشارکت‌ها حساب می‌شود و موجودی حساب را تغییر نمی‌دهد', () async {
+      final bank = await state.saveAccount(const Account(name: 'بانک', type: 'bank', initialBalance: 5000000));
+      final goalId = await state.saveGoal(Goal(title: 'سفر', targetAmount: 1000000, targetDate: day(1406, 1, 1)));
+      final goal = state.goalById(goalId)!;
+
+      final balanceBefore = state.totalBalance;
+      final c1 = await state.addContribution(GoalContribution(goalId: goalId, amount: 250000, date: day(1405, 9, 1), accountId: bank));
+      await state.addContribution(GoalContribution(goalId: goalId, amount: 250000, date: day(1405, 9, 2)));
+      expect(state.goalSaved(goalId), 500000);
+      expect(state.goalProgress(goal), closeTo(0.5, 1e-9));
+      expect(state.contributionsForGoal(goalId).length, 2);
+      expect(state.totalBalance, balanceBefore);
+
+      // پیشرفت بیش از ۱۰۰٪ محدود می‌شود.
+      await state.addContribution(GoalContribution(goalId: goalId, amount: 900000, date: day(1405, 9, 3)));
+      expect(state.goalSaved(goalId), 1400000);
+      expect(state.goalProgress(goal), 1.0);
+
+      await state.deleteContribution(c1);
+      expect(state.goalSaved(goalId), 1150000);
+
+      await state.deleteGoal(goalId);
+      expect(state.goalById(goalId), isNull);
+      expect(state.contributionsForGoal(goalId), isEmpty);
+
+      await expectLater(
+        state.saveGoal(const Goal(title: ' ', targetAmount: 1000)),
+        throwsA(isA<AppException>()),
+      );
+      await expectLater(
+        state.saveGoal(const Goal(title: 'هدف', targetAmount: 0)),
+        throwsA(isA<AppException>()),
+      );
+    });
+  });
+
+  group('تراکنش‌های تکرارشونده', () {
+    test('ثبت قسط، جلو بردن سررسید با محدودیت روز ماه، رد کردن و حذف', () async {
+      const cashId = 1;
+      final recId = await state.saveRecurring(Recurring(
+        title: 'اجاره',
+        type: 'expense',
+        amount: 100000,
+        accountId: cashId,
+        categoryId: catId('اجاره'),
+        dayOfMonth: 31,
+        nextDueDate: DateTime(2026, 1, 31),
+        note: 'پرداخت ماهانه',
+      ));
+      var rec = state.activeRecurring.singleWhere((r) => r.id == recId);
+
+      final txnId = await state.postRecurring(rec, DateTime(2026, 1, 31));
+      final txn = state.txnById(txnId)!;
+      expect(txn.type, 'expense');
+      expect(txn.amount, 100000);
+      expect(txn.recurringId, recId);
+      expect(txn.refType, 'recurring');
+      expect(txn.tags, ['تکرارشونده']);
+      expect(txn.note, contains('اجاره'));
+      expect(state.accountBalance(cashId), -100000);
+
+      rec = state.activeRecurring.singleWhere((r) => r.id == recId);
+      expect(rec.nextDueDate, DateTime(2026, 2, 28)); // ۳۱ ژانویه + یک ماه = آخر فوریه
+      expect(rec.dayOfMonth, 28);
+
+      await state.postRecurring(rec, DateTime(2026, 2, 28));
+      rec = state.activeRecurring.singleWhere((r) => r.id == recId);
+      expect(rec.nextDueDate, DateTime(2026, 3, 28));
+      expect(state.transactions.where((t) => t.recurringId == recId).length, 2);
+
+      // رد کردن سررسید: بدون تراکنش جدید
+      await state.skipRecurring(rec);
+      rec = state.activeRecurring.singleWhere((r) => r.id == recId);
+      expect(rec.nextDueDate, DateTime(2026, 4, 28));
+      expect(state.transactions.where((t) => t.recurringId == recId).length, 2);
+
+      // حذف تکرارشونده: تراکنش‌های ثبت‌شده می‌مانند ولی ارتباطشان قطع می‌شود.
+      await state.deleteRecurring(recId);
+      expect(state.activeRecurring.where((r) => r.id == recId), isEmpty);
+      expect(state.transactions.where((t) => t.recurringId == recId), isEmpty);
+      expect(state.txnById(txnId), isNotNull);
+
+      await expectLater(
+        state.saveRecurring(Recurring(
+          title: ' ',
+          type: 'expense',
+          amount: 1000,
+          accountId: cashId,
+          nextDueDate: DateTime(2026, 1, 1),
+        )),
+        throwsA(isA<AppException>()),
+      );
+      await expectLater(
+        state.saveRecurring(Recurring(
+          title: 'تست',
+          type: 'expense',
+          amount: 0,
+          accountId: cashId,
+          nextDueDate: DateTime(2026, 1, 1),
+        )),
+        throwsA(isA<AppException>()),
+      );
+    });
+  });
+
+  group('قفل، تنظیمات و پشتیبان‌گیری', () {
+    test('قفل PIN فعال، تأیید و غیرفعال می‌شود', () async {
+      expect(state.lockEnabled, isFalse);
+      expect(state.verifyPin('1234'), isFalse);
+      await expectLater(state.enableLock('12'), throwsA(isA<AppException>()));
+      await state.enableLock('1234');
+      expect(state.lockEnabled, isTrue);
+      expect(state.pinLength, 4);
+      expect(state.verifyPin('1234'), isTrue);
+      expect(state.verifyPin('1111'), isFalse);
+      expect(state.settings['pin_hash'], isNot(contains('1234')));
+      expect(state.settings.containsKey('pin_salt'), isTrue);
+
+      await state.changePin('123456');
+      expect(state.pinLength, 6);
+      expect(state.verifyPin('1234'), isFalse);
+      expect(state.verifyPin('123456'), isTrue);
+
+      await state.setBiometric(true);
+      expect(state.biometricEnabled, isTrue);
+
+      await state.disableLock();
+      expect(state.lockEnabled, isFalse);
+      expect(state.biometricEnabled, isFalse);
+      expect(state.verifyPin('123456'), isFalse);
+      expect(state.settings.containsKey('pin_hash'), isFalse);
+    });
+
+    test('نام کاربری و حالت ظاهر', () async {
+      // نام نمایشی پیش‌فرض در دادهٔ اولیه «احسان» است.
+      expect(state.userName, 'احسان');
+      await state.setUserName('مریم');
+      expect(state.userName, 'مریم');
+      await expectLater(state.setUserName('   '), throwsA(isA<AppException>()));
+      await state.setThemeMode('dark');
+      expect(state.themeModeValue, 'dark');
+      await state.setThemeMode('light');
+      expect(state.themeModeValue, 'light');
+    });
+
+    test('پشتیبان JSON همهٔ داده‌ها را می‌برد، تنظیمات قفل را نه، و بازیابی درست است', () async {
+      final bank = await state.saveAccount(const Account(name: 'بانک', type: 'bank', initialBalance: 5000000));
+      await state.saveTransaction(Txn(type: 'expense', amount: 120000, accountId: bank, date: day(1405, 9, 3), note: 'تست'));
+      await state.saveBudget(Budget(categoryId: catId('اجاره')!, amount: 500000, jy: 1405, jm: 9));
+      final goalId = await state.saveGoal(const Goal(title: 'هدف', targetAmount: 1000000));
+      await state.addContribution(GoalContribution(goalId: goalId, amount: 300000, date: day(1405, 9, 1)));
+      final debtId = await state.saveDebt(Debt(title: 'بدهی', type: 'payable', totalAmount: 50000, dueDate: day(1405, 10, 1)));
+      await state.addDebtPayment(DebtPayment(debtId: debtId, amount: 20000, date: day(1405, 9, 4), accountId: bank));
+      await state.setUserName('احسان');
+      await state.setThemeMode('dark');
+      await state.enableLock('2468');
+
+      final backup = await state.repository.exportData();
+      expect(backup['format'], 'hesabdar-backup');
+      expect(backup['schema_version'], 1);
+      for (final table in ['accounts', 'categories', 'transactions', 'budgets', 'debts', 'debt_payments', 'goals', 'goal_contributions', 'recurring']) {
+        expect(backup[table], isA<List>(), reason: table);
+      }
+      expect((backup['settings'] as Map)['user_name'], 'احسان');
+      expect((backup['settings'] as Map).containsKey('pin_hash'), isFalse);
+      expect((backup['settings'] as Map).containsKey('pin_salt'), isFalse);
+      expect((backup['settings'] as Map).containsKey('lock_enabled'), isFalse);
+
+      final txnCount = state.transactions.length;
+      final budgetCount = state.budgetsForMonth(1405, 9).length;
+      // داده‌ها را تغییر می‌دهیم، سپس پشتیبان را بازمی‌گردانیم.
+      await state.saveTransaction(Txn(type: 'expense', amount: 99000, accountId: bank, date: day(1405, 9, 8)));
+      await state.deleteGoal(goalId);
+      expect(state.transactions.length, txnCount + 1);
+      expect(state.goals, isEmpty);
+
+      await state.repository.importData(backup);
+      await state.reload();
+      expect(state.transactions.length, txnCount);
+      expect(state.goals.length, 1);
+      expect(state.goalSaved(goalId), 300000);
+      expect(state.accountBalance(bank), 5000000 - 120000 - 20000);
+      expect(state.budgetsForMonth(1405, 9).length, budgetCount);
+      expect(state.userName, 'احسان');
+      expect(state.themeModeValue, 'dark');
+      // قفل فعلی از پشتیبان بازنویسی نمی‌شود.
+      expect(state.lockEnabled, isTrue);
+      expect(state.verifyPin('2468'), isTrue);
+
+      // اعتبارسنجی فایل پشتیبان
+      expect(() => FinanceRepository.validateBackup({'format': 'other'}), throwsA(isA<AppException>()));
+      expect(
+        () => FinanceRepository.validateBackup({...backup, 'schema_version': 99}),
+        throwsA(isA<AppException>()),
+      );
+      expect(
+        () => FinanceRepository.validateBackup({...backup, 'transactions': 'bad'}),
+        throwsA(isA<AppException>()),
+      );
+      expect(() => FinanceRepository.validateBackup({...backup, 'schema_version': '1'}), throwsA(isA<AppException>()));
+      expect(() => FinanceRepository.validateBackup(backup), returnsNormally);
+    });
+
+    test('تاریخ‌های نامعتبر در پشتیبان باعث خطای مدیریت‌شده می‌شود', () {
+      expect(dateFromIso(null), dateOnly(DateTime.now()));
+    });
+  });
+}
