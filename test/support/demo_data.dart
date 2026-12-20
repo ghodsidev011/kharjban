@@ -18,6 +18,7 @@ class DemoData {
   Future<void> _seed() async {
     final today = JalaliDate.today();
     final todayDate = dateOnly(DateTime.now());
+    await state.setUserName('امیرحسین کریمی');
 
     DateTime monthDate(int monthsAgo, int day) {
       final base = JalaliDate(today.year, today.month, 1).addMonths(-monthsAgo);

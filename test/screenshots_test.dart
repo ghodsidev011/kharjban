@@ -7,7 +7,6 @@ import 'package:kharjban/app.dart';
 import 'package:kharjban/state/app_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'support/demo_data.dart';
 import 'support/test_helpers.dart';
@@ -17,7 +16,6 @@ import 'support/test_helpers.dart';
 /// خروجی در پوشهٔ screenshots/ ذخیره می‌شود.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  sqfliteFfiInit();
 
   final boundaryKey = GlobalKey();
   late TestEnv env;
@@ -157,6 +155,17 @@ void main() {
     await tester.tap(find.text('بدهی‌ها و طلب‌ها'));
     await tester.pumpAndSettle();
     await capture(tester, '09_debts');
+    await popPage(tester);
+  });
+
+  testWidgets('۱۲ حساب‌ها و کارت‌ها', (tester) async {
+    await pumpApp(tester);
+    await tapTab(tester, 'بیشتر');
+    await tester.ensureVisible(find.text('حساب‌ها و کیف پول‌ها'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('حساب‌ها و کیف پول‌ها'));
+    await tester.pumpAndSettle();
+    await capture(tester, '12_accounts');
     await popPage(tester);
   });
 
