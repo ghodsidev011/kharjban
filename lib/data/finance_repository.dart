@@ -1,11 +1,10 @@
 import 'dart:math' as math;
 
-import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
-
-import 'app_database.dart';
-import 'models.dart';
 import '../core/utils/jalali.dart';
 import '../core/utils/validators.dart';
+import '../services/api_client.dart';
+import 'models.dart';
+import 'seed_data.dart';
 
 class AppData {
   const AppData({
@@ -33,13 +32,19 @@ class AppData {
   final Map<String, String> settings;
 }
 
-/// همهٔ عملیات پایگاه داده در یک جا؛ رابط بین SQLite و وضعیت برنامه.
+/// همهٔ عملیات داده‌ها در یک جا؛ داده‌ها روی سرور آنلاین ذخیره می‌شوند.
+///
+/// برنامه هیچ پایگاه دادهٔ محلی ندارد. پس از هر تغییر، نسخهٔ کامل داده‌های کاربر
+/// با API به سرور فرستاده می‌شود و سرور آن را در دیتابیس نگه می‌دارد.
 class FinanceRepository {
-  FinanceRepository(this.db);
+  FinanceRepository(this.backend);
 
-  final AppDatabase db;
+  final ApiBackend backend;
 
-  static const List<String> _dataTables = [
+  static const int schemaVersion = 1;
+  static const String backupFormat = 'kharjban-backup';
+
+  static const List<String> dataTables = [
     'accounts',
     'categories',
     'transactions',
@@ -59,38 +64,226 @@ class FinanceRepository {
     'biometric_enabled',
   };
 
+  Map<String, List<Map<String, dynamic>>> _tables = _emptyTables();
+  Map<String, String> _settings = {};
+  bool _loaded = false;
+  bool _syncing = false;
+  String? _lastSyncError;
+
+  bool get syncing => _syncing;
+  String? get lastSyncError => _lastSyncError;
+  bool get loaded => _loaded;
+
+  static Map<String, List<Map<String, dynamic>>> _emptyTables() =>
+      {for (final t in dataTables) t: <Map<String, dynamic>>[]};
+
   Future<void> init() async {
-    await db.database;
+    // داده‌ای روی گوشی نگه داشته نمی‌شود؛ بارگذاری از سرور در loadAll انجام می‌شود.
+  }
+
+  void clear() {
+    _tables = _emptyTables();
+    _settings = {};
+    _loaded = false;
+    _lastSyncError = null;
   }
 
   Future<AppData> loadAll() async {
-    final d = await db.database;
-    final results = await Future.wait([
-      d.query('accounts', orderBy: 'archived ASC, id ASC'),
-      d.query('categories', orderBy: 'sort_order ASC, id ASC'),
-      d.query('transactions', orderBy: 'date DESC, id DESC'),
-      d.query('budgets', orderBy: 'jy DESC, jm DESC, id DESC'),
-      d.query('debts', orderBy: 'archived ASC, due_date ASC, id DESC'),
-      d.query('debt_payments', orderBy: 'date DESC, id DESC'),
-      d.query('goals', orderBy: 'archived ASC, id DESC'),
-      d.query('goal_contributions', orderBy: 'date DESC, id DESC'),
-      d.query('recurring', orderBy: 'active DESC, next_due_date ASC, id DESC'),
-      d.query('settings'),
-    ]);
+    if (!_loaded) {
+      final remote = await _call(() => backend.fetchData());
+      _applyRemote(remote);
+      _loaded = true;
+      final isEmpty = dataTables.every((t) => _tables[t]!.isEmpty);
+      if (isEmpty) {
+        _seedDefaults();
+        await _push();
+      }
+    }
+    return _toAppData();
+  }
+
+  /// گرفتن دوبارهٔ داده‌ها از سرور (برای همگام‌سازی بین گوشی‌ها).
+  Future<void> refresh() async {
+    final remote = await _call(() => backend.fetchData());
+    _applyRemote(remote);
+    _loaded = true;
+  }
+
+  void _applyRemote(Map<String, dynamic> remote) {
+    for (final t in dataTables) {
+      final list = remote[t];
+      _tables[t] = list is List
+          ? list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : <Map<String, dynamic>>[];
+    }
+    final s = remote['settings'];
+    _settings = s is Map ? {for (final e in s.entries) e.key.toString(): e.value.toString()} : {};
+  }
+
+  void _seedDefaults() {
+    final now = DateTime.now().toIso8601String();
+    _tables['accounts']!.add({
+      'id': 1,
+      'name': 'نقد',
+      'type': 'cash',
+      'initial_balance': 0,
+      'color': 0xFF0E7C72,
+      'icon': 'cash',
+      'card_number': null,
+      'note': null,
+      'archived': 0,
+      'created_at': now,
+    });
+    var order = 0;
+    for (final c in seedCategories) {
+      _tables['categories']!.add({
+        'id': c.id,
+        'name': c.name,
+        'type': c.type,
+        'parent_id': c.parentId,
+        'icon': c.icon,
+        'color': c.color,
+        'archived': 0,
+        'sort_order': order++,
+        'created_at': now,
+      });
+    }
+    _settings = {'theme_mode': 'system'};
+  }
+
+  AppData _toAppData() {
+    List<Map<String, Object?>> sorted(String table, int Function(Map<String, dynamic> a, Map<String, dynamic> b) cmp) {
+      final rows = [for (final r in _tables[table]!) Map<String, Object?>.from(r)];
+      rows.sort(cmp);
+      return rows;
+    }
+
+    int byId(Map<String, dynamic> a, Map<String, dynamic> b) =>
+        ((a['id'] as num?) ?? 0).compareTo((b['id'] as num?) ?? 0);
+
     return AppData(
-      accounts: results[0].map(Account.fromMap).toList(),
-      categories: results[1].map(Category.fromMap).toList(),
-      txns: results[2].map(Txn.fromMap).toList(),
-      budgets: results[3].map(Budget.fromMap).toList(),
-      debts: results[4].map(Debt.fromMap).toList(),
-      debtPayments: results[5].map(DebtPayment.fromMap).toList(),
-      goals: results[6].map(Goal.fromMap).toList(),
-      contributions: results[7].map(GoalContribution.fromMap).toList(),
-      recurring: results[8].map(Recurring.fromMap).toList(),
-      settings: {
-        for (final row in results[9]) row['key'] as String: row['value'] as String,
-      },
+      accounts: sorted('accounts', (a, b) {
+        final c = ((a['archived'] as num?) ?? 0).compareTo((b['archived'] as num?) ?? 0);
+        return c != 0 ? c : byId(a, b);
+      }).map(Account.fromMap).toList(),
+      categories: sorted('categories', (a, b) {
+        final c = ((a['sort_order'] as num?) ?? 0).compareTo((b['sort_order'] as num?) ?? 0);
+        return c != 0 ? c : byId(a, b);
+      }).map(Category.fromMap).toList(),
+      txns: sorted('transactions', (a, b) {
+        final c = (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString());
+        return c != 0 ? c : -byId(a, b);
+      }).map(Txn.fromMap).toList(),
+      budgets: sorted('budgets', (a, b) {
+        var c = ((b['jy'] as num?) ?? 0).compareTo((a['jy'] as num?) ?? 0);
+        if (c == 0) c = ((b['jm'] as num?) ?? 0).compareTo((a['jm'] as num?) ?? 0);
+        return c != 0 ? c : -byId(a, b);
+      }).map(Budget.fromMap).toList(),
+      debts: sorted('debts', (a, b) {
+        final c = ((a['archived'] as num?) ?? 0).compareTo((b['archived'] as num?) ?? 0);
+        if (c != 0) return c;
+        final d = (a['due_date'] ?? '').toString().compareTo((b['due_date'] ?? '').toString());
+        return d != 0 ? d : -byId(a, b);
+      }).map(Debt.fromMap).toList(),
+      debtPayments: sorted('debt_payments', (a, b) {
+        final c = (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString());
+        return c != 0 ? c : -byId(a, b);
+      }).map(DebtPayment.fromMap).toList(),
+      goals: sorted('goals', (a, b) {
+        final c = ((a['archived'] as num?) ?? 0).compareTo((b['archived'] as num?) ?? 0);
+        return c != 0 ? c : -byId(a, b);
+      }).map(Goal.fromMap).toList(),
+      contributions: sorted('goal_contributions', (a, b) {
+        final c = (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString());
+        return c != 0 ? c : -byId(a, b);
+      }).map(GoalContribution.fromMap).toList(),
+      recurring: sorted('recurring', (a, b) {
+        final c = ((b['active'] as num?) ?? 0).compareTo((a['active'] as num?) ?? 0);
+        if (c != 0) return c;
+        final d = (a['next_due_date'] ?? '').toString().compareTo((b['next_due_date'] ?? '').toString());
+        return d != 0 ? d : -byId(a, b);
+      }).map(Recurring.fromMap).toList(),
+      settings: Map<String, String>.from(_settings),
     );
+  }
+
+  // -------------------------------------------------------------------------
+  // همگام‌سازی با سرور
+  // -------------------------------------------------------------------------
+
+  Future<T> _call<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on ApiException catch (e) {
+      throw AppException(e.message);
+    }
+  }
+
+  Future<void> _push() async {
+    _syncing = true;
+    try {
+      await backend.pushData(
+        {for (final t in dataTables) t: _tables[t]!},
+        Map<String, String>.from(_settings),
+      );
+      _lastSyncError = null;
+    } on ApiException catch (e) {
+      _lastSyncError = e.message;
+      throw AppException(e.message);
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  /// تغییر را روی یک نسخهٔ موقت انجام می‌دهد، به سرور می‌فرستد و در صورت موفقیت جایگزین می‌کند.
+  Future<T> _transact<T>(T Function() action) async {
+    final oldTables = _tables;
+    final oldSettings = _settings;
+    _tables = {
+      for (final t in dataTables) t: [for (final r in oldTables[t]!) Map<String, dynamic>.from(r)],
+    };
+    _settings = Map<String, String>.from(oldSettings);
+    try {
+      final result = action();
+      await _push();
+      return result;
+    } catch (_) {
+      _tables = oldTables;
+      _settings = oldSettings;
+      rethrow;
+    }
+  }
+
+  int _nextId(String table) {
+    var max = 0;
+    for (final r in _tables[table]!) {
+      final id = (r['id'] as num?)?.toInt() ?? 0;
+      if (id > max) max = id;
+    }
+    return max + 1;
+  }
+
+  int _indexOf(String table, int id) =>
+      _tables[table]!.indexWhere((r) => (r['id'] as num?)?.toInt() == id);
+
+  Map<String, dynamic>? _row(String table, int id) {
+    final i = _indexOf(table, id);
+    return i < 0 ? null : _tables[table]![i];
+  }
+
+  void _insert(String table, Map<String, Object?> map) {
+    _tables[table]!.add(Map<String, dynamic>.from(map)..remove('__id_only'));
+  }
+
+  void _update(String table, int id, Map<String, Object?> map) {
+    final i = _indexOf(table, id);
+    if (i < 0) return;
+    final row = Map<String, dynamic>.from(map)..['id'] = id;
+    _tables[table]![i] = row;
+  }
+
+  void _delete(String table, int id) {
+    _tables[table]!.removeWhere((r) => (r['id'] as num?)?.toInt() == id);
   }
 
   // -------------------------------------------------------------------------
@@ -98,16 +291,13 @@ class FinanceRepository {
   // -------------------------------------------------------------------------
 
   Future<void> setSetting(String key, String? value) async {
-    final d = await db.database;
-    if (value == null) {
-      await d.delete('settings', where: 'key = ?', whereArgs: [key]);
-    } else {
-      await d.insert(
-        'settings',
-        {'key': key, 'value': value},
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
+    await _transact(() {
+      if (value == null) {
+        _settings.remove(key);
+      } else {
+        _settings[key] = value;
+      }
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -115,40 +305,36 @@ class FinanceRepository {
   // -------------------------------------------------------------------------
 
   Future<int> saveAccount(Account account) async {
-    final d = await db.database;
     if (account.name.trim().isEmpty) throw const AppException('نام حساب را وارد کنید.');
-    if (account.id == null) {
-      return d.insert('accounts', account.toMap(includeId: false)..remove('id'));
-    }
-    await d.update('accounts', account.toMap(includeId: false), where: 'id = ?', whereArgs: [account.id]);
-    return account.id!;
+    return _transact(() {
+      final map = account.toMap(includeId: false);
+      if (account.id == null) {
+        final id = _nextId('accounts');
+        _insert('accounts', map..['id'] = id);
+        return id;
+      }
+      _update('accounts', account.id!, map);
+      return account.id!;
+    });
   }
 
   Future<void> deleteAccount(int id) async {
-    final d = await db.database;
-    final tx = await d.query(
-      'transactions',
-      columns: ['id'],
-      where: 'account_id = ? OR to_account_id = ?',
-      whereArgs: [id, id],
-      limit: 1,
+    final usedInTxn = _tables['transactions']!.any(
+      (r) => (r['account_id'] as num?)?.toInt() == id || (r['to_account_id'] as num?)?.toInt() == id,
     );
-    if (tx.isNotEmpty) {
+    if (usedInTxn) {
       throw const AppException('این حساب در تراکنش‌ها استفاده شده است؛ برای حذف، ابتدا تراکنش‌ها را جابه‌جا یا حذف کنید.');
     }
-    final rec = await d.query('recurring', columns: ['id'], where: 'account_id = ?', whereArgs: [id], limit: 1);
-    if (rec.isNotEmpty) {
+    if (_tables['recurring']!.any((r) => (r['account_id'] as num?)?.toInt() == id)) {
       throw const AppException('این حساب در تراکنش‌های تکرارشونده استفاده شده است.');
     }
-    final dp = await d.query('debt_payments', columns: ['id'], where: 'account_id = ?', whereArgs: [id], limit: 1);
-    if (dp.isNotEmpty) {
+    if (_tables['debt_payments']!.any((r) => (r['account_id'] as num?)?.toInt() == id)) {
       throw const AppException('این حساب در پرداخت اقساط استفاده شده است.');
     }
-    final debts = await d.query('debts', columns: ['id'], where: 'account_id = ?', whereArgs: [id], limit: 1);
-    if (debts.isNotEmpty) {
+    if (_tables['debts']!.any((r) => (r['account_id'] as num?)?.toInt() == id)) {
       throw const AppException('این حساب به یک بدهی یا طلب متصل است.');
     }
-    await d.delete('accounts', where: 'id = ?', whereArgs: [id]);
+    await _transact(() => _delete('accounts', id));
   }
 
   // -------------------------------------------------------------------------
@@ -156,38 +342,44 @@ class FinanceRepository {
   // -------------------------------------------------------------------------
 
   Future<int> saveCategory(Category category) async {
-    final d = await db.database;
     if (category.name.trim().isEmpty) throw const AppException('نام دسته را وارد کنید.');
-    if (category.parentId != null) {
-      if (category.parentId == category.id) {
+    final parentId = category.parentId;
+    if (parentId != null) {
+      if (parentId == category.id) {
         throw const AppException('دسته نمی‌تواند والد خودش باشد.');
       }
-      final parent = await d.query('categories', where: 'id = ?', whereArgs: [category.parentId], limit: 1);
-      if (parent.isEmpty) throw const AppException('دستهٔ والد پیدا نشد.');
-      if (parent.first['type'] != category.type) {
+      final parent = _row('categories', parentId);
+      if (parent == null) throw const AppException('دستهٔ والد پیدا نشد.');
+      if (parent['type'] != category.type) {
         throw const AppException('دستهٔ والد باید هم‌نوع همین دسته باشد.');
       }
-      if (category.id != null) {
-        final kids = await d.query('categories', columns: ['id'], where: 'parent_id = ?', whereArgs: [category.id], limit: 1);
-        if (kids.isNotEmpty) throw const AppException('دسته‌ای که زیرمجموعه دارد نمی‌تواند زیرمجموعهٔ دستهٔ دیگری شود.');
+      if (category.id != null && _tables['categories']!.any((r) => (r['parent_id'] as num?)?.toInt() == category.id)) {
+        throw const AppException('دسته‌ای که زیرمجموعه دارد نمی‌تواند زیرمجموعهٔ دستهٔ دیگری شود.');
       }
     }
-    if (category.id == null) {
-      return d.insert('categories', category.toMap(includeId: false)..remove('id'));
-    }
-    await d.update('categories', category.toMap(includeId: false), where: 'id = ?', whereArgs: [category.id]);
-    return category.id!;
+    return _transact(() {
+      final map = category.toMap(includeId: false);
+      if (category.id == null) {
+        final id = _nextId('categories');
+        _insert('categories', map..['id'] = id);
+        return id;
+      }
+      _update('categories', category.id!, map);
+      return category.id!;
+    });
   }
 
   Future<void> deleteCategory(int id) async {
-    final d = await db.database;
-    final kids = await d.query('categories', columns: ['id'], where: 'parent_id = ?', whereArgs: [id], limit: 1);
-    if (kids.isNotEmpty) throw const AppException('ابتدا زیرمجموعه‌های این دسته را حذف یا جابه‌جا کنید.');
-    final tx = await d.query('transactions', columns: ['id'], where: 'category_id = ?', whereArgs: [id], limit: 1);
-    if (tx.isNotEmpty) throw const AppException('این دسته در تراکنش‌ها استفاده شده است و قابل حذف نیست.');
-    final rec = await d.query('recurring', columns: ['id'], where: 'category_id = ?', whereArgs: [id], limit: 1);
-    if (rec.isNotEmpty) throw const AppException('این دسته در تراکنش‌های تکرارشونده استفاده شده است.');
-    await d.delete('categories', where: 'id = ?', whereArgs: [id]);
+    if (_tables['categories']!.any((r) => (r['parent_id'] as num?)?.toInt() == id)) {
+      throw const AppException('ابتدا زیرمجموعه‌های این دسته را حذف یا جابه‌جا کنید.');
+    }
+    if (_tables['transactions']!.any((r) => (r['category_id'] as num?)?.toInt() == id)) {
+      throw const AppException('این دسته در تراکنش‌ها استفاده شده است و قابل حذف نیست.');
+    }
+    if (_tables['recurring']!.any((r) => (r['category_id'] as num?)?.toInt() == id)) {
+      throw const AppException('این دسته در تراکنش‌های تکرارشونده استفاده شده است.');
+    }
+    await _transact(() => _delete('categories', id));
   }
 
   // -------------------------------------------------------------------------
@@ -195,80 +387,88 @@ class FinanceRepository {
   // -------------------------------------------------------------------------
 
   Future<int> saveTransaction(Txn txn) async {
-    final d = await db.database;
     if (txn.amount <= 0) throw const AppException('مبلغ باید بیشتر از صفر باشد.');
     if (txn.isTransfer) {
       if (txn.toAccountId == null) throw const AppException('حساب مقصد را انتخاب کنید.');
       if (txn.toAccountId == txn.accountId) throw const AppException('حساب مبدأ و مقصد نباید یکی باشند.');
     }
-    final map = txn.toMap(includeId: false)..remove('id');
-    if (txn.isTransfer) {
-      map['category_id'] = null;
-    }
-    if (txn.id == null) {
-      return d.insert('transactions', map);
-    }
-    await d.update('transactions', map, where: 'id = ?', whereArgs: [txn.id]);
-    return txn.id!;
+    return _transact(() {
+      final map = txn.toMap(includeId: false);
+      if (txn.isTransfer) map['category_id'] = null;
+      if (txn.id == null) {
+        final id = _nextId('transactions');
+        _insert('transactions', map..['id'] = id);
+        return id;
+      }
+      _update('transactions', txn.id!, map);
+      return txn.id!;
+    });
   }
 
-  Future<void> deleteTransaction(int id) async {
-    final d = await db.database;
-    await d.delete('transactions', where: 'id = ?', whereArgs: [id]);
-  }
+  Future<void> deleteTransaction(int id) => _transact(() => _delete('transactions', id));
 
   // -------------------------------------------------------------------------
   // بودجه‌ها
   // -------------------------------------------------------------------------
 
   Future<int> saveBudget(Budget budget) async {
-    final d = await db.database;
     if (budget.amount <= 0) throw const AppException('مبلغ بودجه باید بیشتر از صفر باشد.');
-    final existing = await d.query(
-      'budgets',
-      where: 'category_id = ? AND jy = ? AND jm = ? AND id != ?',
-      whereArgs: [budget.categoryId, budget.jy, budget.jm, budget.id ?? -1],
-      limit: 1,
+    final existingIndex = _tables['budgets']!.indexWhere(
+      (r) =>
+          (r['category_id'] as num?)?.toInt() == budget.categoryId &&
+          (r['jy'] as num?)?.toInt() == budget.jy &&
+          (r['jm'] as num?)?.toInt() == budget.jm &&
+          (r['id'] as num?)?.toInt() != budget.id,
     );
-    if (existing.isNotEmpty) {
-      final id = existing.first['id'] as int;
-      await d.update('budgets', {'amount': budget.amount}, where: 'id = ?', whereArgs: [id]);
-      return id;
+    if (existingIndex >= 0) {
+      final existingId = (_tables['budgets']![existingIndex]['id'] as num).toInt();
+      return _transact(() {
+        final row = Map<String, Object?>.from(_tables['budgets']![existingIndex])..['amount'] = budget.amount;
+        _update('budgets', existingId, row);
+        return existingId;
+      });
     }
-    if (budget.id == null) {
-      return d.insert('budgets', budget.toMap(includeId: false)..remove('id'));
-    }
-    await d.update('budgets', budget.toMap(includeId: false), where: 'id = ?', whereArgs: [budget.id]);
-    return budget.id!;
+    return _transact(() {
+      final map = budget.toMap(includeId: false);
+      if (budget.id == null) {
+        final id = _nextId('budgets');
+        _insert('budgets', map..['id'] = id);
+        return id;
+      }
+      _update('budgets', budget.id!, map);
+      return budget.id!;
+    });
   }
 
-  Future<void> deleteBudget(int id) async {
-    final d = await db.database;
-    await d.delete('budgets', where: 'id = ?', whereArgs: [id]);
-  }
+  Future<void> deleteBudget(int id) => _transact(() => _delete('budgets', id));
 
   Future<int> copyBudgets(int fromJy, int fromJm, int toJy, int toJm) async {
-    final d = await db.database;
-    final source = await d.query('budgets', where: 'jy = ? AND jm = ?', whereArgs: [fromJy, fromJm]);
-    var count = 0;
-    for (final row in source) {
-      final existing = await d.query(
-        'budgets',
-        columns: ['id'],
-        where: 'category_id = ? AND jy = ? AND jm = ?',
-        whereArgs: [row['category_id'], toJy, toJm],
-        limit: 1,
-      );
-      if (existing.isNotEmpty) continue;
-      await d.insert('budgets', {
-        'category_id': row['category_id'],
-        'amount': row['amount'],
-        'jy': toJy,
-        'jm': toJm,
-      });
-      count++;
-    }
-    return count;
+    final source = [
+      for (final r in _tables['budgets']!)
+        if ((r['jy'] as num?)?.toInt() == fromJy && (r['jm'] as num?)?.toInt() == fromJm) Map<String, dynamic>.from(r),
+    ];
+    return _transact(() {
+      var count = 0;
+      for (final row in source) {
+        final exists = _tables['budgets']!.any(
+          (r) =>
+              (r['category_id'] as num?)?.toInt() == (row['category_id'] as num?)?.toInt() &&
+              (r['jy'] as num?)?.toInt() == toJy &&
+              (r['jm'] as num?)?.toInt() == toJm,
+        );
+        if (exists) continue;
+        final id = _nextId('budgets');
+        _insert('budgets', {
+          'id': id,
+          'category_id': row['category_id'],
+          'amount': row['amount'],
+          'jy': toJy,
+          'jm': toJm,
+        });
+        count++;
+      }
+      return count;
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -276,68 +476,77 @@ class FinanceRepository {
   // -------------------------------------------------------------------------
 
   Future<int> saveDebt(Debt debt) async {
-    final d = await db.database;
     if (debt.title.trim().isEmpty) throw const AppException('عنوان بدهی یا طلب را وارد کنید.');
     if (debt.totalAmount <= 0) throw const AppException('مبلغ کل باید بیشتر از صفر باشد.');
-    if (debt.id == null) {
-      return d.insert('debts', debt.toMap(includeId: false)..remove('id'));
-    }
-    await d.update('debts', debt.toMap(includeId: false), where: 'id = ?', whereArgs: [debt.id]);
-    return debt.id!;
+    return _transact(() {
+      final map = debt.toMap(includeId: false);
+      if (debt.id == null) {
+        final id = _nextId('debts');
+        _insert('debts', map..['id'] = id);
+        return id;
+      }
+      _update('debts', debt.id!, map);
+      return debt.id!;
+    });
   }
 
   Future<void> deleteDebt(int id) async {
-    final d = await db.database;
-    await d.transaction((txn) async {
-      final payments = await txn.query('debt_payments', columns: ['id'], where: 'debt_id = ?', whereArgs: [id]);
-      for (final row in payments) {
-        await txn.delete('transactions', where: 'ref_type = ? AND ref_id = ?', whereArgs: ['debt_payment', row['id']]);
-      }
-      await txn.delete('debts', where: 'id = ?', whereArgs: [id]);
+    await _transact(() {
+      final paymentIds = [
+        for (final r in _tables['debt_payments']!)
+          if ((r['debt_id'] as num?)?.toInt() == id) (r['id'] as num?)?.toInt(),
+      ];
+      _tables['transactions']!.removeWhere(
+        (t) => t['ref_type'] == 'debt_payment' && paymentIds.contains((t['ref_id'] as num?)?.toInt()),
+      );
+      _tables['debt_payments']!.removeWhere((r) => (r['debt_id'] as num?)?.toInt() == id);
+      _delete('debts', id);
     });
   }
 
   Future<int> addDebtPayment(DebtPayment payment) async {
-    final d = await db.database;
     if (payment.amount <= 0) throw const AppException('مبلغ قسط باید بیشتر از صفر باشد.');
-    return d.transaction((txn) async {
-      final rows = await txn.query('debts', where: 'id = ?', whereArgs: [payment.debtId], limit: 1);
-      if (rows.isEmpty) throw const AppException('بدهی/طلب پیدا نشد.');
-      final debt = Debt.fromMap(rows.first);
-      final id = await txn.insert('debt_payments', payment.toMap(includeId: false)..remove('id'));
+    final debtRow = _row('debts', payment.debtId);
+    if (debtRow == null) throw const AppException('بدهی/طلب پیدا نشد.');
+    return _transact(() {
+      final id = _nextId('debt_payments');
+      _insert('debt_payments', payment.toMap(includeId: false)..['id'] = id);
       if (payment.accountId != null) {
+        final rawDebt = Map<String, Object?>.from(debtRow);
+        final debt = Debt.fromMap(rawDebt);
         final isReceivable = debt.isReceivable;
         final type = isReceivable ? 'income' : 'expense';
         final catName = isReceivable ? 'دریافت طلب' : 'بدهی و اقساط';
-        final cats = await txn.query(
-          'categories',
-          columns: ['id'],
-          where: 'name = ? AND type = ?',
-          whereArgs: [catName, type],
-          limit: 1,
-        );
+        int? categoryId;
+        for (final c in _tables['categories']!) {
+          if (c['name'] == catName && c['type'] == type) {
+            categoryId = (c['id'] as num?)?.toInt();
+            break;
+          }
+        }
+        final noteExtra = payment.note == null || payment.note!.trim().isEmpty ? '' : ' — ${payment.note!.trim()}';
         final linked = Txn(
           type: type,
           amount: payment.amount,
           accountId: payment.accountId!,
-          categoryId: cats.isEmpty ? null : cats.first['id'] as int,
+          categoryId: categoryId,
           date: payment.date,
-          note: '${isReceivable ? 'دریافت قسط' : 'پرداخت قسط'} «${debt.title}»${payment.note == null || payment.note!.trim().isEmpty ? '' : ' — ${payment.note!.trim()}'}',
+          note: '${isReceivable ? 'دریافت قسط' : 'پرداخت قسط'} «${debt.title}»$noteExtra',
           tags: const ['اقساط'],
           refType: 'debt_payment',
           refId: id,
         );
-        await txn.insert('transactions', linked.toMap(includeId: false)..remove('id'));
+        final txnId = _nextId('transactions');
+        _insert('transactions', linked.toMap(includeId: false)..['id'] = txnId);
       }
       return id;
     });
   }
 
   Future<void> deleteDebtPayment(int id) async {
-    final d = await db.database;
-    await d.transaction((txn) async {
-      await txn.delete('transactions', where: 'ref_type = ? AND ref_id = ?', whereArgs: ['debt_payment', id]);
-      await txn.delete('debt_payments', where: 'id = ?', whereArgs: [id]);
+    await _transact(() {
+      _tables['transactions']!.removeWhere((t) => t['ref_type'] == 'debt_payment' && (t['ref_id'] as num?)?.toInt() == id);
+      _delete('debt_payments', id);
     });
   }
 
@@ -346,236 +555,235 @@ class FinanceRepository {
   // -------------------------------------------------------------------------
 
   Future<int> saveGoal(Goal goal) async {
-    final d = await db.database;
     if (goal.title.trim().isEmpty) throw const AppException('عنوان هدف را وارد کنید.');
     if (goal.targetAmount <= 0) throw const AppException('مبلغ هدف باید بیشتر از صفر باشد.');
-    if (goal.id == null) {
-      return d.insert('goals', goal.toMap(includeId: false)..remove('id'));
-    }
-    await d.update('goals', goal.toMap(includeId: false), where: 'id = ?', whereArgs: [goal.id]);
-    return goal.id!;
+    return _transact(() {
+      final map = goal.toMap(includeId: false);
+      if (goal.id == null) {
+        final id = _nextId('goals');
+        _insert('goals', map..['id'] = id);
+        return id;
+      }
+      _update('goals', goal.id!, map);
+      return goal.id!;
+    });
   }
 
   Future<void> deleteGoal(int id) async {
-    final d = await db.database;
-    await d.delete('goals', where: 'id = ?', whereArgs: [id]);
+    await _transact(() {
+      _tables['goal_contributions']!.removeWhere((r) => (r['goal_id'] as num?)?.toInt() == id);
+      _delete('goals', id);
+    });
   }
 
   Future<int> addContribution(GoalContribution contribution) async {
-    final d = await db.database;
     if (contribution.amount <= 0) throw const AppException('مبلغ پس‌انداز باید بیشتر از صفر باشد.');
-    return d.insert('goal_contributions', contribution.toMap(includeId: false)..remove('id'));
+    return _transact(() {
+      final id = _nextId('goal_contributions');
+      _insert('goal_contributions', contribution.toMap(includeId: false)..['id'] = id);
+      return id;
+    });
   }
 
-  Future<void> deleteContribution(int id) async {
-    final d = await db.database;
-    await d.delete('goal_contributions', where: 'id = ?', whereArgs: [id]);
-  }
+  Future<void> deleteContribution(int id) => _transact(() => _delete('goal_contributions', id));
 
   // -------------------------------------------------------------------------
   // تراکنش‌های تکرارشونده
   // -------------------------------------------------------------------------
 
   Future<int> saveRecurring(Recurring recurring) async {
-    final d = await db.database;
     if (recurring.title.trim().isEmpty) throw const AppException('عنوان را وارد کنید.');
     if (recurring.amount <= 0) throw const AppException('مبلغ باید بیشتر از صفر باشد.');
-    final map = recurring.toMap(includeId: false)..remove('id');
-    if (recurring.id == null) return d.insert('recurring', map);
-    await d.update('recurring', map, where: 'id = ?', whereArgs: [recurring.id]);
-    return recurring.id!;
+    return _transact(() {
+      final map = recurring.toMap(includeId: false);
+      if (recurring.id == null) {
+        final id = _nextId('recurring');
+        _insert('recurring', map..['id'] = id);
+        return id;
+      }
+      _update('recurring', recurring.id!, map);
+      return recurring.id!;
+    });
   }
 
   Future<void> deleteRecurring(int id) async {
-    final d = await db.database;
-    await d.update('transactions', {'recurring_id': null}, where: 'recurring_id = ?', whereArgs: [id]);
-    await d.delete('recurring', where: 'id = ?', whereArgs: [id]);
+    await _transact(() {
+      for (var i = 0; i < _tables['transactions']!.length; i++) {
+        final row = _tables['transactions']![i];
+        if ((row['recurring_id'] as num?)?.toInt() == id) {
+          _tables['transactions']![i] = Map<String, dynamic>.from(row)..['recurring_id'] = null;
+        }
+      }
+      _delete('recurring', id);
+    });
   }
 
   /// ثبت یک قسط/حقوق سررسیدشده به‌عنوان تراکنش و جلو بردن سررسید بعدی.
   Future<int> postRecurring(Recurring recurring, DateTime date) async {
-    final d = await db.database;
     if (recurring.id == null) throw const AppException('تراکنش تکرارشونده ذخیره نشده است.');
-    return d.transaction((txn) async {
+    final id = recurring.id!;
+    return _transact(() {
+      final row = _row('recurring', id);
+      if (row == null) throw const AppException('تراکنش تکرارشونده پیدا نشد.');
+      final noteExtra = recurring.note == null || recurring.note!.trim().isEmpty ? '' : ' — ${recurring.note!.trim()}';
       final map = Txn(
         type: recurring.type,
         amount: recurring.amount,
         accountId: recurring.accountId,
         categoryId: recurring.categoryId,
         date: date,
-        note: recurring.note == null || recurring.note!.trim().isEmpty
-            ? recurring.title.trim()
-            : '${recurring.title.trim()} — ${recurring.note!.trim()}',
+        note: '${recurring.title.trim()}$noteExtra',
         tags: const ['تکرارشونده'],
-        recurringId: recurring.id,
+        recurringId: id,
         refType: 'recurring',
-        refId: recurring.id,
-      ).toMap(includeId: false)
-        ..remove('id');
-      final id = await txn.insert('transactions', map);
+        refId: id,
+      ).toMap(includeId: false);
+      final txnId = _nextId('transactions');
+      _insert('transactions', map..['id'] = txnId);
       final next = addMonthsClamped(recurring.nextDueDate, 1);
-      await txn.update(
-        'recurring',
-        {'next_due_date': isoFromDate(next), 'day_of_month': next.day},
-        where: 'id = ?',
-        whereArgs: [recurring.id],
-      );
-      return id;
+      _update('recurring', id, {
+        ...row,
+        'next_due_date': isoFromDate(next),
+        'day_of_month': next.day,
+      });
+      return txnId;
     });
   }
 
   /// رد کردن این سررسید بدون ثبت تراکنش.
   Future<void> skipRecurring(Recurring recurring) async {
     if (recurring.id == null) return;
-    final d = await db.database;
+    final id = recurring.id!;
     final next = addMonthsClamped(recurring.nextDueDate, 1);
-    await d.update(
-      'recurring',
-      {'next_due_date': isoFromDate(next), 'day_of_month': next.day},
-      where: 'id = ?',
-      whereArgs: [recurring.id],
-    );
+    await _transact(() {
+      final row = _row('recurring', id);
+      if (row == null) return;
+      _update('recurring', id, {
+        ...row,
+        'next_due_date': isoFromDate(next),
+        'day_of_month': next.day,
+      });
+    });
   }
 
   // -------------------------------------------------------------------------
   // پشتیبان‌گیری
   // -------------------------------------------------------------------------
 
-  /// داده‌های خام همهٔ جدول‌ها برای پشتیبان JSON. تنظیمات امنیتی خارج از پشتیبان‌اند.
+  /// داده‌های خام همهٔ جدول‌ها برای پشتیبان JSON. تنظیمات امنیتی (قفل) خارج از پشتیبان‌اند.
   Future<Map<String, dynamic>> exportData() async {
-    final d = await db.database;
     final data = <String, dynamic>{
-      'format': 'kharjban-backup',
-      'schema_version': AppDatabase.schemaVersion,
+      'format': backupFormat,
+      'schema_version': schemaVersion,
       'exported_at': DateTime.now().toIso8601String(),
     };
-    for (final table in _dataTables) {
-      data[table] = await d.query(table, orderBy: 'id ASC');
+    for (final table in dataTables) {
+      final rows = [for (final r in _tables[table]!) Map<String, dynamic>.from(r)];
+      rows.sort((a, b) => ((a['id'] as num?) ?? 0).compareTo((b['id'] as num?) ?? 0));
+      data[table] = rows;
     }
-    final settingsRows = await d.query('settings');
     data['settings'] = {
-      for (final row in settingsRows)
-        if (!_sensitiveSettings.contains(row['key'])) row['key'] as String: row['value'] as String,
+      for (final e in _settings.entries)
+        if (!_sensitiveSettings.contains(e.key)) e.key: e.value,
     };
     return data;
   }
 
+  static const Map<String, Set<String>> _allowedColumns = {
+    'accounts': {'id', 'name', 'type', 'initial_balance', 'color', 'icon', 'card_number', 'note', 'archived', 'created_at'},
+    'categories': {'id', 'name', 'type', 'parent_id', 'icon', 'color', 'archived', 'sort_order', 'created_at'},
+    'transactions': {'id', 'type', 'amount', 'account_id', 'to_account_id', 'category_id', 'date', 'note', 'tags', 'receipt_file', 'recurring_id', 'ref_type', 'ref_id', 'created_at'},
+    'budgets': {'id', 'category_id', 'amount', 'jy', 'jm'},
+    'debts': {'id', 'title', 'type', 'counterparty', 'total_amount', 'installment_count', 'due_date', 'account_id', 'note', 'archived', 'created_at'},
+    'debt_payments': {'id', 'debt_id', 'amount', 'date', 'account_id', 'note', 'created_at'},
+    'goals': {'id', 'title', 'target_amount', 'target_date', 'color', 'icon', 'note', 'archived', 'created_at'},
+    'goal_contributions': {'id', 'goal_id', 'amount', 'date', 'account_id', 'note', 'created_at'},
+    'recurring': {'id', 'title', 'type', 'amount', 'account_id', 'category_id', 'day_of_month', 'next_due_date', 'reminder_enabled', 'reminder_days_before', 'reminder_hour', 'active', 'note', 'created_at'},
+  };
+
   /// اعتبارسنجی سبک فایل پشتیبان پیش از بازیابی.
   static void validateBackup(Map<String, dynamic> data) {
-    if (data['format'] != 'kharjban-backup') {
+    if (data['format'] != backupFormat) {
       throw const AppException('این فایل، پشتیبان معتبر خرج‌بان نیست.');
     }
     final version = data['schema_version'];
-    if (version is! int || version > AppDatabase.schemaVersion) {
+    if (version is! int || version > schemaVersion) {
       throw const AppException('نسخهٔ این پشتیبان با برنامه سازگار نیست.');
     }
-    for (final table in _dataTables) {
+    for (final table in dataTables) {
       if (data[table] is! List) {
         throw const AppException('ساختار فایل پشتیبان ناقص است.');
       }
     }
   }
 
-  /// جایگزینی کامل داده‌های فعلی با داده‌های پشتیبان (در یک تراکنش).
-  Future<void> importData(Map<String, dynamic> data) async {
-    validateBackup(data);
-    final d = await db.database;
-    final tables = Map<String, dynamic>.from(data);
-    await d.transaction((txn) async {
-      // ریشه‌های دسته‌ها اول جدا می‌شوند تا محدودیت کلید خارجیِ خودارجاع هنگام حذف نقض نشود.
-      await txn.update('categories', {'parent_id': null});
-      for (final table in [
-        'goal_contributions',
-        'goals',
-        'debt_payments',
-        'debts',
-        'budgets',
-        'transactions',
-        'recurring',
-        'categories',
-        'accounts',
-      ]) {
-        await txn.delete(table);
-      }
-      // حساب‌ها
-      for (final row in (tables['accounts'] as List)) {
-        await txn.insert('accounts', _cleanRow(row, const {
-          'id', 'name', 'type', 'initial_balance', 'color', 'icon', 'card_number', 'note', 'archived', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      // دسته‌ها: ابتدا ریشه‌ها، سپس زیرمجموعه‌ها (کلید خارجی)
-      final cats = (tables['categories'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-      cats.sort((a, b) {
-        final ap = a['parent_id'] == null ? 0 : 1;
-        final bp = b['parent_id'] == null ? 0 : 1;
-        if (ap != bp) return ap.compareTo(bp);
-        return ((a['id'] as num?) ?? 0).compareTo((b['id'] as num?) ?? 0);
-      });
-      for (final row in cats) {
-        await txn.insert('categories', _cleanRow(row, const {
-          'id', 'name', 'type', 'parent_id', 'icon', 'color', 'archived', 'sort_order', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      for (final row in (tables['transactions'] as List)) {
-        await txn.insert('transactions', _cleanRow(row, const {
-          'id', 'type', 'amount', 'account_id', 'to_account_id', 'category_id', 'date', 'note', 'tags',
-          'receipt_file', 'recurring_id', 'ref_type', 'ref_id', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      for (final row in (tables['budgets'] as List)) {
-        await txn.insert('budgets', _cleanRow(row, const {'id', 'category_id', 'amount', 'jy', 'jm'}),
-            conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      for (final row in (tables['debts'] as List)) {
-        await txn.insert('debts', _cleanRow(row, const {
-          'id', 'title', 'type', 'counterparty', 'total_amount', 'installment_count', 'due_date', 'account_id', 'note', 'archived', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      for (final row in (tables['debt_payments'] as List)) {
-        await txn.insert('debt_payments', _cleanRow(row, const {
-          'id', 'debt_id', 'amount', 'date', 'account_id', 'note', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      for (final row in (tables['goals'] as List)) {
-        await txn.insert('goals', _cleanRow(row, const {
-          'id', 'title', 'target_amount', 'target_date', 'color', 'icon', 'note', 'archived', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      for (final row in (tables['goal_contributions'] as List)) {
-        await txn.insert('goal_contributions', _cleanRow(row, const {
-          'id', 'goal_id', 'amount', 'date', 'account_id', 'note', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      for (final row in (tables['recurring'] as List)) {
-        await txn.insert('recurring', _cleanRow(row, const {
-          'id', 'title', 'type', 'amount', 'account_id', 'category_id', 'day_of_month', 'next_due_date',
-          'reminder_enabled', 'reminder_days_before', 'reminder_hour', 'active', 'note', 'created_at',
-        }), conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      // تنظیمات ظاهری/پروفایل؛ تنظیمات قفل هرگز از پشتیبان بازیابی نمی‌شود.
-      final importedSettings = tables['settings'];
-      if (importedSettings is Map) {
-        for (final entry in importedSettings.entries) {
-          final key = entry.key.toString();
-          if (_sensitiveSettings.contains(key)) continue;
-          if (key == 'theme_mode' || key == 'user_name') {
-            await txn.insert('settings', {'key': key, 'value': entry.value.toString()},
-                conflictAlgorithm: ConflictAlgorithm.replace);
-          }
-        }
-      }
-    });
-  }
-
-  static Map<String, Object?> _cleanRow(dynamic raw, Set<String> allowed) {
+  static Map<String, dynamic> _cleanRow(dynamic raw, Set<String> allowed) {
     final map = Map<String, dynamic>.from(raw as Map);
-    final result = <String, Object?>{};
+    final result = <String, dynamic>{};
     for (final key in allowed) {
       if (!map.containsKey(key)) continue;
       final value = map[key];
       result[key] = value is bool ? (value ? 1 : 0) : value;
     }
+    if (result['id'] is num) result['id'] = (result['id'] as num).toInt();
     return result;
+  }
+
+  /// جایگزینی کامل داده‌های فعلی (روی سرور) با داده‌های پشتیبان.
+  Future<void> importData(Map<String, dynamic> data) async {
+    validateBackup(data);
+    final imported = Map<String, dynamic>.from(data);
+    await _transact(() {
+      for (final table in dataTables) {
+        final rows = (imported[table] as List).whereType<Map>().map((e) => _cleanRow(e, _allowedColumns[table]!)).toList();
+        if (table == 'categories') {
+          // ریشه‌ها اول می‌آیند تا ترتیب درختی حفظ شود.
+          rows.sort((a, b) {
+            final ap = a['parent_id'] == null ? 0 : 1;
+            final bp = b['parent_id'] == null ? 0 : 1;
+            if (ap != bp) return ap.compareTo(bp);
+            return ((a['id'] as num?) ?? 0).compareTo((b['id'] as num?) ?? 0);
+          });
+        }
+        _tables[table] = rows;
+      }
+      // قفل فعلی حفظ می‌شود؛ فقط تنظیمات ظاهری/پروفایل از پشتیبان می‌آیند.
+      final nextSettings = <String, String>{
+        for (final e in _settings.entries)
+          if (_sensitiveSettings.contains(e.key)) e.key: e.value,
+      };
+      final importedSettings = imported['settings'];
+      if (importedSettings is Map) {
+        for (final key in const ['theme_mode', 'user_name']) {
+          if (importedSettings.containsKey(key)) {
+            nextSettings[key] = importedSettings[key].toString();
+          }
+        }
+      }
+      _settings = nextSettings;
+    });
+  }
+
+  /// ساخت پشتیبان روی سرور.
+  Future<BackupInfo> createOnlineBackup() => _call(backend.createBackup);
+
+  Future<List<BackupInfo>> listOnlineBackups() => _call(backend.listBackups);
+
+  Future<Map<String, dynamic>> getOnlineBackup(int id) => _call(() => backend.getBackupJson(id));
+
+  /// بازیابی از پشتیبان ذخیره‌شده روی سرور.
+  Future<int> restoreOnlineBackup(int id) async {
+    final count = await _call(() => backend.restoreBackup(id));
+    await refresh();
+    return count;
+  }
+
+  /// بازیابی از محتوای JSON (فایل یا پشتیبان انتخاب‌شده).
+  Future<int> restoreFromJson(Map<String, dynamic> backup) async {
+    validateBackup(backup);
+    final count = await _call(() => backend.restoreBackupJson(backup));
+    await refresh();
+    return count;
   }
 
   // -------------------------------------------------------------------------

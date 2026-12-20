@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'core/theme/app_theme.dart';
+import 'screens/auth/login_screen.dart';
 import 'screens/lock/lock_screen.dart';
 import 'screens/shell/main_shell.dart';
 import 'state/app_state.dart';
@@ -42,6 +43,7 @@ class AppGate extends StatefulWidget {
 class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
   bool _locked = false;
   bool _wasBackgrounded = false;
+  bool _wasLoggedIn = false;
 
   @override
   void initState() {
@@ -71,10 +73,19 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    if (state.loggedIn && !_wasLoggedIn) {
+      // ورود تازه: اگر قفل رمز فعال است، ابتدا رمز پرسیده شود.
+      _wasLoggedIn = true;
+      _locked = state.lockEnabled;
+    } else if (!state.loggedIn && _wasLoggedIn) {
+      _wasLoggedIn = false;
+      _locked = false;
+    }
     if (state.loading) return const _SplashScreen();
     if (state.loadError != null) {
       return _LoadErrorScreen(message: state.loadError!, onRetry: () => state.init());
     }
+    if (!state.loggedIn || state.needsName) return const LoginScreen();
     if (_locked && state.lockEnabled) {
       return LockScreen(onUnlocked: () => setState(() => _locked = false));
     }

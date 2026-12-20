@@ -52,3 +52,18 @@ app.*.map.json
 
 # خروجی‌های ساخت اندروید
 android/build/
+
+# Local release site staging
+kharjban-site/
+cloud/.secrets/
+
+# Node dependencies for the Render server
+node_modules/
+server/.env
+server/.env.*
+
+# کلید امضای ریلیز و رمزهای آن (هرگز در گیت عمومی نرود)
+android/key.properties
+android/keystore/
+*.jks
+*.keystore

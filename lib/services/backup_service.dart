@@ -12,27 +12,25 @@ import '../core/utils/validators.dart';
 import '../data/finance_repository.dart';
 import 'receipt_storage.dart';
 
-/// پشتیبان‌گیری و بازیابی: JSON کامل (همراه عکس رسیدها) و خروجی CSV تراکنش‌ها.
+/// پشتیبان‌گیری و بازیابی: JSON کامل (داده‌های سرور + عکس رسیدهای همین گوشی) و خروجی CSV.
 class BackupService {
   BackupService(this.repository);
 
   final FinanceRepository repository;
   static const int maxBackupBytes = 50 * 1024 * 1024;
 
+  /// ساخت فایل JSON از داده‌های کاربر روی سرور (به‌همراه عکس رسیدهای ذخیره‌شده روی همین گوشی).
   Future<File> createJsonBackup() async {
     final data = await repository.exportData();
     final receipts = <String, String>{};
-    final dir = await ReceiptStorage.directory();
     final names = <String>{};
     for (final row in (data['transactions'] as List)) {
       final name = (row as Map)['receipt_file'];
       if (name is String && name.isNotEmpty) names.add(p.basename(name));
     }
     for (final name in names) {
-      final file = File(p.join(dir.path, name));
-      if (file.existsSync()) {
-        receipts[name] = base64Encode(await file.readAsBytes());
-      }
+      final bytes = await ReceiptStorage.bytesFor(name);
+      if (bytes != null) receipts[name] = base64Encode(bytes);
     }
     data['receipts'] = receipts;
 
@@ -89,7 +87,7 @@ class BackupService {
     await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: text, subject: 'خرج‌بان'));
   }
 
-  /// انتخاب فایل پشتیبان توسط کاربر و بازیابی آن. در صورت انصراف null برمی‌گرداند.
+  /// انتخاب فایل پشتیبان توسط کاربر و بازیابی آن روی سرور. در صورت انصراف null برمی‌گرداند.
   Future<int?> pickAndRestore() async {
     final picked = await FilePicker.pickFile(
       dialogTitle: 'انتخاب فایل پشتیبان خرج‌بان',
@@ -114,31 +112,24 @@ class BackupService {
     final data = Map<String, dynamic>.from(decoded);
     FinanceRepository.validateBackup(data);
 
-    await repository.importData(data);
+    final count = await repository.restoreFromJson(data);
 
-    // بازیابی عکس‌های رسید (در صورت وجود)
+    // بازیابی عکس‌های رسید (در صورت وجود) فقط در حافظهٔ همین گوشی؛ چیزی به سرور فرستاده نمی‌شود.
     final receipts = data['receipts'];
-    final dir = await ReceiptStorage.directory();
     if (receipts is Map) {
-      for (final entity in dir.listSync()) {
-        if (entity is File) {
-          try {
-            await entity.delete();
-          } catch (_) {}
-        }
-      }
       for (final entry in receipts.entries) {
         final name = p.basename(entry.key.toString());
         if (name.isEmpty) continue;
         try {
-          final bytes = base64Decode(entry.value.toString());
-          await File(p.join(dir.path, name)).writeAsBytes(bytes, flush: true);
+          final receiptBytes = base64Decode(entry.value.toString());
+          await ReceiptStorage.storeBytes(name, receiptBytes);
         } catch (_) {
           // یک رسید خراب نباید کل بازیابی را متوقف کند.
         }
       }
     }
-    return (data['transactions'] as List).length;
+    await repository.refresh();
+    return count;
   }
 
   static String _two(int v) => v.toString().padLeft(2, '0');

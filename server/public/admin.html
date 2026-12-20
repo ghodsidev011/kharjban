@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>پنل مدیریت خرج‌بان</title>
+<style>
+  :root { color-scheme: light; --brand: #0E7C72; --bg: #f2f5f4; --card: #fff; --text: #17302c; --muted: #627875; --border: #e2eae8; --danger: #c93a32; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: Tahoma, "Segoe UI", sans-serif; }
+  header { background: linear-gradient(135deg, #0a5b54, #17a092); color: #fff; padding: 16px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 19px; }
+  header .right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .stat { background: #f7faf9; border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
+  .stat .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .stat .value { font-size: 20px; font-weight: 700; }
+  input, select, button { font-family: inherit; font-size: 14px; border-radius: 10px; padding: 9px 12px; border: 1px solid var(--border); }
+  input, select { background: #fff; }
+  button { background: var(--brand); color: #fff; border: 0; cursor: pointer; font-weight: 600; }
+  button.secondary { background: #e8efed; color: var(--text); }
+  button:disabled { opacity: .55; cursor: default; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tabs button { background: #e8efed; color: var(--text); }
+  .tabs button.active { background: var(--brand); color: #fff; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; background: #f7faf9; }
+  .scroll { overflow-x: auto; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .msg { margin-top: 10px; font-size: 13px; color: var(--danger); }
+  .hidden { display: none !important; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; background: #e8efed; }
+  .in { background: #e3f5ec; color: #0c6b48; } .ex { background: #fde9e7; color: #a5302a; } .tr { background: #e8eefc; color: #2c4ea8; }
+  .login { max-width: 380px; margin: 70px auto; }
+  .login h2 { margin: 0 0 12px; font-size: 18px; }
+  .login input { width: 100%; margin-bottom: 10px; }
+  .login button { width: 100%; }
+  .ok { color: #0c6b48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>پنل مدیریت خرج‌بان</h1>
+  <div class="right">
+    <span id="serverState" class="badge">—</span>
+    <button id="refreshBtn" class="secondary hidden" onclick="loadActive()">به‌روزرسانی</button>
+    <button id="logoutBtn" class="secondary hidden" onclick="logout()">خروج</button>
+  </div>
+</header>
+
+<main>
+  <section id="loginView" class="card login">
+    <h2>ورود مدیر</h2>
+    <input id="password" type="password" placeholder="رمز ادمین" autocomplete="current-password">
+    <button onclick="login()">ورود</button>
+    <div id="loginMsg" class="msg"></div>
+  </section>
+
+  <section id="panelView" class="hidden">
+    <div class="tabs">
+      <button data-tab="overview" class="active" onclick="switchTab('overview')">وضعیت سرور</button>
+      <button data-tab="users" onclick="switchTab('users')">کاربران</button>
+      <button data-tab="reports" onclick="switchTab('reports')">آمار کلی</button>
+    </div>
+
+    <div id="tab-overview">
+      <div class="card"><div class="grid" id="overviewStats"></div></div>
+      <div class="card">
+        <div id="overviewServer" class="muted"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 10px;font-size:15px">ترکیب تراکنش‌ها روی کل سرور</h3>
+        <div id="typeStats" class="muted"></div>
+      </div>
+    </div>
+
+    <div id="tab-users" class="hidden">
+      <div class="card">
+        <div class="row">
+          <input id="userSearch" placeholder="جست‌وجوی شماره یا نام" onkeydown="if(event.key==='Enter')loadUsers()">
+          <button onclick="loadUsers()">جست‌وجو</button>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>نام</th><th>شماره موبایل</th><th>ثبت‌نام</th><th>آخرین ورود</th><th>موجودی کلی (تومان)</th><th>تراکنش</th><th>پشتیبان</th><th></th></tr></thead>
+          <tbody id="usersBody"></tbody>
+        </table></div>
+      </div>
+    </div>
+
+    <div id="tab-reports" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 10px;font-size:15px">آمار کلی سرور</h3>
+        <div class="grid" id="reportStats"></div>
+        <div id="reportSum" class="muted" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const TOKEN_KEY = 'kharjban_admin_token';
+let activeTab = 'overview';
+
+const $ = (id) => document.getElementById(id);
+const fa = (n) => Number(n || 0).toLocaleString('fa-IR');
+const money = (n) => fa(n) + ' تومان';
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const typeFa = { income: 'درآمد', expense: 'هزینه', transfer: 'انتقال' };
+
+function token() { return sessionStorage.getItem(TOKEN_KEY) || ''; }
+
+async function api(path, options = {}) {
+  const res = await fetch('/api' + path, {
+    ...options,
+    headers: { 'content-type': 'application/json', ...(token() ? { authorization: 'Bearer ' + token() } : {}), ...(options.headers || {}) },
+  });
+  let data = {};
+  try { data = await res.json(); } catch (_) {}
+  if (res.status === 401 && path !== '/admin/login') { logout(); throw new Error(data.error || 'نشست تمام شده است.'); }
+  if (!res.ok) throw new Error(data.error || ('خطای سرور (' + res.status + ')'));
+  return data;
+}
+
+function logout() {
+  sessionStorage.removeItem(TOKEN_KEY);
+  $('panelView').classList.add('hidden');
+  $('logoutBtn').classList.add('hidden');
+  $('refreshBtn').classList.add('hidden');
+  $('loginView').classList.remove('hidden');
+  $('serverState').textContent = '—';
+}
+
+async function login() {
+  const password = $('password').value;
+  $('loginMsg').textContent = '';
+  if (!password) { $('loginMsg').textContent = 'رمز را وارد کنید.'; return; }
+  try {
+    const data = await api('/admin/login', { method: 'POST', body: JSON.stringify({ password }) });
+    sessionStorage.setItem(TOKEN_KEY, data.token);
+    $('password').value = '';
+    showPanel();
+  } catch (e) { $('loginMsg').textContent = e.message; }
+}
+
+function showPanel() {
+  $('loginView').classList.add('hidden');
+  $('panelView').classList.remove('hidden');
+  $('logoutBtn').classList.remove('hidden');
+  $('refreshBtn').classList.remove('hidden');
+  loadActive();
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('active', b.dataset.tab === tab);
+  for (const t of ['overview', 'users', 'reports']) $('tab-' + t).classList.toggle('hidden', t !== tab);
+  loadActive();
+}
+
+function loadActive() {
+  if (activeTab === 'overview') return loadOverview();
+  if (activeTab === 'users') return loadUsers();
+  if (activeTab === 'reports') return loadReports();
+}
+
+async function loadOverview() {
+  try {
+    const data = await api('/admin/overview');
+    const s = data.stats;
+    $('serverState').textContent = data.server.status === 'ok' ? 'سرور فعال' : 'خطا';
+    $('serverState').className = 'badge ' + (data.server.status === 'ok' ? 'in' : 'ex');
+    const items = [
+      ['کاربران', fa(s.users)],
+      ['کاربران ۷ روز اخیر', fa(s.new_users_7d)],
+      ['ورود در ۲۴ ساعت', fa(s.logins_24h)],
+      ['نشست‌های فعال', fa(s.active_sessions)],
+      ['تراکنش‌ها', fa((s.transactions.expense?.count || 0) + (s.transactions.income?.count || 0) + (s.transactions.transfer?.count || 0))],
+      ['حساب‌ها', fa(s.records.accounts || 0)],
+      ['دسته‌ها', fa(s.records.categories || 0)],
+      ['بودجه‌ها', fa(s.records.budgets || 0)],
+      ['بدهی‌ها', fa(s.records.debts || 0)],
+      ['اهداف', fa(s.records.goals || 0)],
+      ['پشتیبان‌ها', fa(s.backups)],
+    ];
+    $('overviewStats').innerHTML = items.map(([l, v]) => `<div class="stat"><div class="label">${esc(l)}</div><div class="value">${v}</div></div>`).join('');
+    $('overviewServer').innerHTML = `
+      <div>زمان سرور: <b dir="ltr">${esc(data.server.time)}</b></div>
+      <div>وضعیت دیتابیس: <b class="ok">متصل</b></div>
+      <div>سرویس پیامک: <b>${data.server.sms_configured ? 'ملی پیامک (پیکربندی‌شده)' : 'پیکربندی نشده'}</b></div>
+      <div>حالت تست کد پیامکی: <b>${data.server.otp_test_mode ? 'فعال' : 'غیرفعال'}</b></div>
+      <div>آخرین ذخیرهٔ داده: <b dir="ltr">${esc(s.last_data_update || '—')}</b></div>
+      <div class="muted" style="margin-top:6px" dir="ltr">${esc(data.server.runtime)}</div>`;
+    const t = s.transactions;
+    $('typeStats').innerHTML = ['income', 'expense', 'transfer'].map((k) =>
+      `<div style="margin:6px 0">${typeFa[k]}: <b>${fa((t[k] || {}).count || 0)}</b> تراکنش — <b>${money((t[k] || {}).total || 0)}</b></div>`).join('');
+  } catch (e) { alert(e.message); }
+}
+
+async function loadUsers() {
+  try {
+    const q = $('userSearch').value.trim();
+    const data = await api('/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    $('usersBody').innerHTML = data.users.map((u) => `<tr>
+      <td>${esc(u.name || 'بدون نام')}</td><td dir="ltr">${esc(u.phone)}</td>
+      <td dir="ltr">${esc((u.created_at || '').slice(0, 10))}</td><td dir="ltr">${esc((u.last_login_at || '—').slice(0, 16))}</td>
+      <td>${fa(u.balance)}</td><td>${fa(u.tx_count)}</td><td>${fa(u.backup_count)}</td>
+      <td><button class="secondary" onclick="deleteUser(${u.id}, '${esc(u.phone)}')">حذف</button></td>
+    </tr>`).join('') || '<tr><td colspan="8" class="muted">کاربری پیدا نشد.</td></tr>';
+  } catch (e) { alert(e.message); }
+}
+
+async function deleteUser(id, phone) {
+  if (!confirm('کاربر ' + phone + ' و همهٔ داده‌هایش برای همیشه حذف شود؟')) return;
+  try {
+    await api('/admin/users/' + id, { method: 'DELETE' });
+    await loadUsers();
+  } catch (e) { alert(e.message); }
+}
+
+async function loadReports() {
+  try {
+    const data = await api('/admin/reports');
+    const t = data.totals;
+    const items = [
+      ['کاربران', fa(t.users)],
+      ['کل تراکنش‌ها', fa(t.transactions)],
+      ['جمع درآمد (تومان)', fa(t.income.total)],
+      ['جمع هزینه (تومان)', fa(t.expense.total)],
+      ['موجودی کل (تومان)', fa(t.balance)],
+    ];
+    $('reportStats').innerHTML = items.map(([l, v]) => `<div class="stat"><div class="label">${esc(l)}</div><div class="value">${v}</div></div>`).join('');
+    $('reportSum').textContent = 'درآمد: ' + fa(t.income.count) + ' تراکنش — هزینه: ' + fa(t.expense.count) + ' تراکنش — انتقال: ' + fa(t.transfer.count) + ' تراکنش';
+  } catch (e) { alert(e.message); }
+}
+
+$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+if (token()) showPanel();
+</script>
+</body>
+</html>

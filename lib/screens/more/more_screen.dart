@@ -87,10 +87,10 @@ class MoreScreen extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Icon(Icons.cloud_off_rounded, size: 13, color: Colors.white.withValues(alpha: 0.82)),
+                              Icon(Icons.cloud_done_outlined, size: 13, color: Colors.white.withValues(alpha: 0.82)),
                               const SizedBox(width: 4),
                               Text(
-                                'کاملاً آفلاین',
+                                'کاملاً آنلاین',
                                 style: context.texts.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.85), fontSize: 11.5),
                               ),
                             ],

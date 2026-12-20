@@ -115,11 +115,10 @@ class _TransactionEditorScreenState extends State<TransactionEditorScreen> {
       final picker = ImagePicker();
       final picked = await picker.pickImage(source: source, maxWidth: 1600, imageQuality: 78);
       if (picked == null) return;
-      final dir = await ReceiptStorage.directory();
       var ext = p.extension(picked.path).toLowerCase();
       if (ext.isEmpty || ext.length > 6) ext = '.jpg';
       final name = 'receipt-${DateTime.now().millisecondsSinceEpoch}$ext';
-      await File(picked.path).copy(p.join(dir.path, name));
+      await ReceiptStorage.storePicked(picked.path, name);
       if (!mounted) return;
       final previousPicked = _pickedReceipt;
       setState(() {
@@ -127,6 +126,7 @@ class _TransactionEditorScreenState extends State<TransactionEditorScreen> {
         _receiptFile = name;
         _error = null;
       });
+      showAppSnack(context, 'عکس فقط روی همین گوشی ذخیره شد و به سرور فرستاده نمی‌شود.');
       if (previousPicked != null && previousPicked != name) {
         unawaited(ReceiptStorage.delete(previousPicked));
       }
@@ -419,6 +419,11 @@ class _TransactionEditorScreenState extends State<TransactionEditorScreen> {
                             const Spacer(),
                             Text('اختیاری', style: context.texts.labelSmall?.copyWith(color: context.secondaryText)),
                           ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'عکس رسید فقط روی همین گوشی ذخیره می‌شود و به سرور فرستاده نمی‌شود.',
+                          style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.6),
                         ),
                         const SizedBox(height: 12),
                         if (_receiptFile != null) _receiptPreview(context),

@@ -417,8 +417,8 @@ void main() {
     });
 
     test('نام کاربری و حالت ظاهر', () async {
-      // نام نمایشی پیش‌فرض در دادهٔ اولیه «احسان» است.
-      expect(state.userName, 'احسان');
+      // نام نمایشی پیش‌فرض «کاربر» است.
+      expect(state.userName, 'کاربر');
       await state.setUserName('مریم');
       expect(state.userName, 'مریم');
       await expectLater(state.setUserName('   '), throwsA(isA<AppException>()));
@@ -488,6 +488,150 @@ void main() {
 
     test('تاریخ‌های نامعتبر در پشتیبان باعث خطای مدیریت‌شده می‌شود', () {
       expect(dateFromIso(null), dateOnly(DateTime.now()));
+    });
+  });
+
+  group('ذخیره‌سازی کامل روی سرور و گوشی دوم', () {
+    test('همهٔ داده‌ها، کارت‌ها و تنظیمات روی سرور ذخیره می‌شوند و در گوشی دوم می‌آیند', () async {
+      final bank = await state.saveAccount(const Account(
+        name: 'کارت بانکی',
+        type: 'bank',
+        initialBalance: 42000000,
+        icon: 'card',
+        cardNumber: '6037991234567890',
+        note: 'حساب اصلی',
+      ));
+      final customCat = await state.saveCategory(const Category(name: 'میوه', type: 'expense', parentId: 1));
+      final incomeCat = catId('حقوق و دستمزد', type: 'income')!;
+      await state.saveTransaction(Txn(
+        type: 'income',
+        amount: 92000000,
+        accountId: bank,
+        categoryId: incomeCat,
+        date: day(1405, 9, 1),
+        note: 'حقوق آذر',
+        tags: const ['حقوق'],
+      ));
+      await state.saveTransaction(Txn(
+        type: 'expense',
+        amount: 3450000,
+        accountId: bank,
+        categoryId: customCat,
+        date: day(1405, 9, 5),
+        note: 'خرید میوه',
+        tags: const ['خرید'],
+        receiptFile: 'receipt-local.jpg',
+      ));
+      await state.saveBudget(Budget(categoryId: 1, amount: 7000000, jy: 1405, jm: 9));
+      final debtId = await state.saveDebt(Debt(
+        title: 'وام خودرو',
+        type: 'payable',
+        counterparty: 'بانک ملت',
+        totalAmount: 120000000,
+        installmentCount: 12,
+        dueDate: day(1405, 10, 15),
+        accountId: bank,
+        note: 'وام خرید خودرو',
+      ));
+      await state.addDebtPayment(DebtPayment(
+        debtId: debtId,
+        amount: 10000000,
+        date: day(1405, 9, 2),
+        accountId: bank,
+        note: 'قسط اول',
+      ));
+      final receivableId = await state.saveDebt(Debt(
+        title: 'طلب از علی',
+        type: 'receivable',
+        counterparty: 'علی رضایی',
+        totalAmount: 12000000,
+        installmentCount: 4,
+        dueDate: day(1405, 10, 20),
+      ));
+      final goalId = await state.saveGoal(Goal(
+        title: 'سفر شمال',
+        targetAmount: 25000000,
+        targetDate: day(1406, 1, 10),
+        note: 'تعطیلات',
+      ));
+      await state.addContribution(GoalContribution(
+        goalId: goalId,
+        amount: 8000000,
+        date: day(1405, 8, 15),
+        accountId: bank,
+        note: 'پس‌انداز اولیه',
+      ));
+      final recId = await state.saveRecurring(Recurring(
+        title: 'اجارهٔ خانه',
+        type: 'expense',
+        amount: 28500000,
+        accountId: bank,
+        categoryId: 1,
+        dayOfMonth: 5,
+        nextDueDate: day(1405, 10, 5),
+        reminderDaysBefore: 2,
+        reminderHour: 9,
+        note: 'پرداخت ماهانه',
+      ));
+      await state.setUserName('احسان');
+      await state.setThemeMode('dark');
+      await state.enableLock('2468');
+      await state.setBiometric(true);
+
+      // سرور همان چیزی را دارد که اپ فرستاده است.
+      final raw = env.backend.rawData;
+      final accounts = raw['accounts'] as List;
+      expect((accounts.firstWhere((a) => a['id'] == bank) as Map)['card_number'], '6037991234567890');
+      expect((raw['debts'] as List).length, 2);
+      expect((raw['debt_payments'] as List).length, 1);
+      expect((raw['goals'] as List).length, 1);
+      expect((raw['goal_contributions'] as List).length, 1);
+      expect((raw['recurring'] as List).length, 1);
+      expect((raw['budgets'] as List).length, 1);
+      expect((raw['settings'] as Map)['theme_mode'], 'dark');
+      expect((raw['settings'] as Map)['user_name'], 'احسان');
+
+      // گوشی دوم: نشست تازه، بدون هیچ دادهٔ محلی؛ همه‌چیز از سرور می‌آید.
+      final device2Backend = MemoryBackend.fromRaw(raw);
+      final device2 = AppState(repository: FinanceRepository(device2Backend), notificationsEnabled: false);
+      await device2.init();
+      expect(device2.loadError, isNull);
+      expect(device2.loggedIn, isTrue);
+      expect(device2.needsName, isFalse);
+
+      final bank2 = device2.accountById(bank)!;
+      expect(bank2.name, 'کارت بانکی');
+      expect(bank2.cardNumber, '6037991234567890');
+      expect(bank2.note, 'حساب اصلی');
+      expect(bank2.initialBalance, 42000000);
+      expect(device2.categories.any((c) => c.name == 'میوه' && c.parentId == 1), isTrue);
+      // دو تراکنش ثبت‌شده + یک تراکنش خودکار پرداخت قسط
+      expect(device2.transactions.length, 3);
+      expect(device2.transactions.any((t) => t.refType == 'debt_payment' && t.amount == 10000000), isTrue);
+      expect(device2.transactions.any((t) => t.note == 'خرید میوه' && t.categoryId == customCat), isTrue);
+      expect(device2.transactions.any((t) => t.note == 'حقوق آذر' && t.tags.join(',') == 'حقوق'), isTrue);
+      expect(device2.budgetsForMonth(1405, 9).single.amount, 7000000);
+      expect(device2.debtById(debtId)!.title, 'وام خودرو');
+      expect(device2.debtById(debtId)!.counterparty, 'بانک ملت');
+      expect(device2.debtPaid(debtId), 10000000);
+      expect(device2.debtById(receivableId)!.isReceivable, isTrue);
+      expect(device2.debtById(receivableId)!.counterparty, 'علی رضایی');
+      expect(device2.goalById(goalId)!.title, 'سفر شمال');
+      expect(device2.goalSaved(goalId), 8000000);
+      expect(device2.recurringList.single.title, 'اجارهٔ خانه');
+      expect(device2.recurringList.single.id, recId);
+      expect(device2.recurringList.single.reminderDaysBefore, 2);
+      expect(device2.recurringList.single.reminderHour, 9);
+      expect(device2.userName, 'احسان');
+      expect(device2.themeMode.name, 'dark');
+      expect(device2.lockEnabled, isTrue);
+      expect(device2.biometricEnabled, isTrue);
+      expect(device2.verifyPin('2468'), isTrue);
+
+      // عکس‌ها به سرور نرفته‌اند؛ فقط نام فایل رسید در تراکنش است.
+      final txnRow = (raw['transactions'] as List).firstWhere((t) => (t as Map)['note'] == 'خرید میوه') as Map;
+      expect(txnRow['receipt_file'], 'receipt-local.jpg');
+      expect(raw.containsKey('receipts'), isFalse);
     });
   });
 }

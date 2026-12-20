@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/jalali.dart';
 import '../../core/utils/persian.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../services/api_client.dart';
 import '../../services/backup_service.dart';
 import '../../services/lock_service.dart';
 import '../../state/app_state.dart';
@@ -24,7 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _editName(AppState state) async {
     final controller = TextEditingController(
-      text: state.userName == 'دوست من' ? '' : state.userName,
+      text: state.userName == 'کاربر' ? '' : state.userName,
     );
     final result = await showDialog<String>(
       context: context,
@@ -38,7 +40,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           textInputAction: TextInputAction.done,
           onSubmitted: (v) => Navigator.pop(ctx, v),
           decoration: const InputDecoration(
-            hintText: 'مثلاً احسان',
+            hintText: 'مثلاً مریم',
             prefixIcon: Icon(Icons.badge_outlined),
             counterText: '',
           ),
@@ -166,6 +168,123 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _syncNow(AppState state) async {
+    if (_busy != null) return;
+    setState(() => _busy = 'sync');
+    try {
+      await state.refreshFromServer();
+      if (mounted) showAppSnack(context, 'همگام‌سازی با سرور انجام شد.');
+    } catch (e) {
+      if (mounted) showAppSnack(context, e is AppException ? e.message : 'همگام‌سازی ممکن نشد.', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _createOnlineBackup(AppState state) async {
+    if (_busy != null) return;
+    setState(() => _busy = 'obackup');
+    try {
+      final info = await state.createOnlineBackup();
+      if (mounted) {
+        showAppSnack(context, 'پشتیبان آنلاین ساخته شد؛ ${Fa.digits(info.transactions)} تراکنش.');
+      }
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, e is AppException ? e.message : 'ساخت پشتیبان آنلاین ممکن نشد.', error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _restoreOnline(AppState state) async {
+    if (_busy != null) return;
+    setState(() => _busy = 'olist');
+    late final List<BackupInfo> backups;
+    try {
+      backups = await state.listOnlineBackups();
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, e is AppException ? e.message : 'دریافت فهرست پشتیبان‌ها ممکن نشد.', error: true);
+        setState(() => _busy = null);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = null);
+    if (backups.isEmpty) {
+      showAppSnack(context, 'هنوز پشتیبان آنلاینی ساخته نشده است.', error: true);
+      return;
+    }
+    final selected = await showDialog<BackupInfo>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(Icons.cloud_download_outlined, color: ctx.colors.primary, size: 30),
+        title: const Text('بازیابی از پشتیبان آنلاین'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: backups.length,
+            separatorBuilder: (_, _) => Divider(height: 1, color: context.softBorder.withValues(alpha: 0.5)),
+            itemBuilder: (ctx, i) {
+              final b = backups[i];
+              final date = DateTime.tryParse(b.createdAt)?.toLocal();
+              final label = date == null
+                  ? b.createdAt
+                  : '${Fa.digits(faDateNumeric(dateOnly(date)))} — ${Fa.digits('${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}')}';
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.history_rounded),
+                title: Text(label, style: ctx.texts.titleSmall?.copyWith(fontSize: 13.5)),
+                subtitle: Text('${Fa.digits(b.transactions)} تراکنش', style: ctx.texts.bodySmall?.copyWith(fontSize: 11.5, color: ctx.secondaryText)),
+                onTap: () => Navigator.pop(ctx, b),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('انصراف')),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final ok = await showConfirmDialog(
+      context,
+      title: 'بازیابی از این پشتیبان؟',
+      message: 'همهٔ داده‌های فعلی با محتوای این پشتیبان جایگزین می‌شوند. این کار قابل بازگشت نیست.',
+      confirmLabel: 'بازیابی',
+      destructive: true,
+      icon: Icons.restore_rounded,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busy = 'orestore');
+    try {
+      final count = await state.restoreOnlineBackup(selected.id);
+      if (mounted) showAppSnack(context, 'بازیابی انجام شد؛ ${Fa.digits(count)} تراکنش بازگردانی شد.');
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, e is AppException ? e.message : 'بازیابی پشتیبان آنلاین ممکن نشد.', error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _logout(AppState state) async {
+    final ok = await showConfirmDialog(
+      context,
+      title: 'خروج از حساب؟',
+      message: 'برای استفادهٔ دوباره باید با شمارهٔ موبایل و کد پیامکی وارد شوید. داده‌های شما روی سرور محفوظ می‌ماند.',
+      confirmLabel: 'خروج',
+      destructive: true,
+      icon: Icons.logout_rounded,
+    );
+    if (!ok || !mounted) return;
+    await state.logout();
+  }
+
   Future<void> _exportCsv(AppState state) async {
     if (_busy != null) return;
     setState(() => _busy = 'csv');
@@ -195,7 +314,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _busy = 'restore');
     try {
       final count = await BackupService(state.repository).pickAndRestore();
-      if (count == null) return;
+      if (count == null) {
+        if (mounted) setState(() => _busy = null);
+        return;
+      }
       await state.reloadAll();
       if (mounted) {
         showAppSnack(context, 'بازیابی انجام شد؛ ${Fa.digits(count)} تراکنش بازگردانی شد.');
@@ -256,6 +378,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               'نام نمایشی • برای تغییر لمس کنید',
                               style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                             ),
+                            if (state.phone.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                '${Fa.digits(state.phone)} • ذخیرهٔ آنلاین',
+                                style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -346,9 +475,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'رمز ورود فقط به‌صورت هش‌شده روی همین گوشی ذخیره می‌شود. اگر رمز را فراموش کنید، راهی برای بازیابی نیست.',
+                      'رمز ورود فقط به‌صورت هش‌شده نگهداری می‌شود. اگر رمز را فراموش کنید، راهی برای بازیابی نیست.',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11, height: 1.6),
                     ),
+                  ),
+                ],
+              ),
+            ),
+
+            // حساب کاربری و همگام‌سازی
+            const SectionHeader(title: 'حساب کاربری و همگام‌سازی', icon: Icons.cloud_outlined),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: _tileIcon(context, Icons.phone_android_rounded, AppColors.brand),
+                    title: Text(Fa.digits(state.phone), style: context.texts.titleSmall?.copyWith(fontSize: 14), textDirection: TextDirection.ltr),
+                    subtitle: Text(
+                      'ورود با این شماره و کد پیامکی • داده‌ها روی سرور همگام‌اند',
+                      style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
+                    ),
+                  ),
+                  Divider(height: 1, indent: 64, color: context.softBorder.withValues(alpha: 0.55)),
+                  ListTile(
+                    leading: _tileIcon(context, Icons.sync_rounded, const Color(0xFF2F6FED)),
+                    title: Text('همگام‌سازی با سرور', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
+                    subtitle: Text(
+                      'دریافت تازه‌ترین داده‌ها از سرور (مثلاً تغییرات گوشی دیگر)',
+                      style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
+                    ),
+                    trailing: _busy == 'sync'
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                        : Icon(Icons.sync_rounded, size: 20, color: context.secondaryText),
+                    onTap: _busy == null ? () => _syncNow(state) : null,
+                  ),
+                  Divider(height: 1, indent: 64, color: context.softBorder.withValues(alpha: 0.55)),
+                  ListTile(
+                    leading: _tileIcon(context, Icons.logout_rounded, AppColors.danger),
+                    title: Text('خروج از حساب', style: context.texts.titleSmall?.copyWith(fontSize: 14, color: AppColors.danger)),
+                    subtitle: Text(
+                      'داده‌ها روی سرور محفوظ می‌ماند و بعداً دوباره وارد می‌شوید.',
+                      style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
+                    ),
+                    onTap: _busy == null ? () => _logout(state) : null,
                   ),
                 ],
               ),
@@ -360,10 +529,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Column(
                 children: [
                   ListTile(
+                    leading: _tileIcon(context, Icons.cloud_upload_outlined, const Color(0xFF2F6FED)),
+                    title: Text('پشتیبان آنلاین (ذخیره روی سرور)', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
+                    subtitle: Text(
+                      'یک نسخهٔ کامل از داده‌های فعلی در سرور نگه می‌دارد',
+                      style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
+                    ),
+                    trailing: _busy == 'obackup'
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                        : Icon(Icons.cloud_done_outlined, size: 20, color: context.secondaryText),
+                    onTap: _busy == null ? () => _createOnlineBackup(state) : null,
+                  ),
+                  Divider(height: 1, indent: 64, color: context.softBorder.withValues(alpha: 0.55)),
+                  ListTile(
+                    leading: _tileIcon(context, Icons.cloud_download_outlined, AppColors.warning),
+                    title: Text('بازیابی از پشتیبان آنلاین', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
+                    subtitle: Text(
+                      'داده‌ها را به یکی از پشتیبان‌های ذخیره‌شده روی سرور برمی‌گرداند',
+                      style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
+                    ),
+                    trailing: _busy == 'olist' || _busy == 'orestore'
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                        : Icon(Icons.history_rounded, size: 20, color: context.secondaryText),
+                    onTap: _busy == null ? () => _restoreOnline(state) : null,
+                  ),
+                  Divider(height: 1, indent: 64, color: context.softBorder.withValues(alpha: 0.55)),
+                  ListTile(
                     leading: _tileIcon(context, Icons.backup_outlined, AppColors.income),
                     title: Text('پشتیبان کامل (JSON)', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                     subtitle: Text(
-                      'همهٔ داده‌ها همراه عکس رسیدها در یک فایل',
+                      'همهٔ داده‌ها همراه عکس رسیدهای همین گوشی در یک فایل',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                     ),
                     trailing: _busy == 'json'
@@ -409,7 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'فایل پشتیبان شامل حساب‌ها، تراکنش‌ها، دسته‌ها، بودجه‌ها، بدهی‌ها، اهداف، موارد تکرارشونده و عکس رسیدهاست. رمز ورود در پشتیبان قرار نمی‌گیرد و پس از بازیابی، تنظیم قفل فعلی حفظ می‌شود.',
+                      'فایل پشتیبان شامل حساب‌ها، تراکنش‌ها، دسته‌ها، بودجه‌ها، بدهی‌ها، اهداف، موارد تکرارشونده و عکس رسیدهای ذخیره‌شده روی همین گوشی است. عکس‌های رسید فقط روی گوشی می‌مانند و به سرور فرستاده نمی‌شوند. رمز ورود در پشتیبان قرار نمی‌گیرد و پس از بازیابی، تنظیم قفل فعلی حفظ می‌شود. بازیابی، داده‌های روی سرور را جایگزین می‌کند.',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11, height: 1.7),
                     ),
                   ),
@@ -426,7 +621,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     leading: _tileIcon(context, Icons.account_balance_wallet_rounded, AppColors.brand),
                     title: Text('خرج‌بان', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                     subtitle: Text(
-                      'نسخهٔ ۱٫۰٫۰ • مدیریت مالی شخصی آفلاین',
+                      'نسخهٔ ۲٫۱٫۱ • مدیریت مالی شخصی آنلاین',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                     ),
                   ),
@@ -440,7 +635,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'بدون ثبت‌نام، بدون سرور و بدون ارسال اطلاعات. همهٔ داده‌ها در پایگاه دادهٔ SQLite روی همین گوشی نگهداری می‌شود؛ فقط شما به آن دسترسی دارید.',
+                            'داده‌های شما روی سرور امن خرج‌بان و در دیتابیس آن نگهداری می‌شود و بین گوشی‌ها همگام است. ورود فقط با شمارهٔ موبایل و کد پیامکی انجام می‌شود.',
                             style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.7),
                           ),
                         ),

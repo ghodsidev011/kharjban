@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import '../core/utils/jalali.dart';
 import '../core/utils/validators.dart';
 import '../data/finance_repository.dart';
 import '../data/models.dart';
+import '../services/api_client.dart';
 import '../services/lock_service.dart';
 import '../services/notification_service.dart';
 
@@ -36,9 +38,19 @@ class AppState extends ChangeNotifier {
 
   bool _loading = true;
   String? _loadError;
+  bool _loggedIn = false;
+  bool _needsName = false;
+  UserInfo? _user;
 
   bool get loading => _loading;
   String? get loadError => _loadError;
+  bool get loggedIn => _loggedIn;
+
+  /// بعد از تأیید کد، اگر نام نمایشی ثبت نشده باشد، از کاربر پرسیده می‌شود.
+  bool get needsName => _loggedIn && _needsName;
+  UserInfo? get user => _user;
+  String get phone => _user?.phone ?? '';
+  bool get syncing => repository.syncing;
 
   // -------------------------------------------------------------------------
   // بارگذاری
@@ -50,10 +62,32 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       await repository.init();
-      _apply(await repository.loadAll());
-      if (notificationsEnabled) {
-        await _notifications.init();
-        await _notifications.syncAll(_recurring);
+      final user = await repository.backend.me();
+      if (user == null) {
+        _loggedIn = false;
+        _needsName = false;
+        _user = null;
+        repository.clear();
+        _applyEmpty();
+      } else {
+        _user = user;
+        _loggedIn = true;
+        _needsName = user.name.trim().isEmpty;
+        _apply(await repository.loadAll());
+        if (notificationsEnabled) {
+          await _notifications.init();
+          await _notifications.syncAll(_recurring);
+        }
+      }
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        _loggedIn = false;
+        _needsName = false;
+        _user = null;
+        repository.clear();
+        _applyEmpty();
+      } else {
+        _loadError = e.message;
       }
     } catch (e) {
       _loadError = e.toString();
@@ -61,6 +95,113 @@ class AppState extends ChangeNotifier {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  void _applyEmpty() {
+    _apply(const AppData(
+      accounts: [],
+      categories: [],
+      txns: [],
+      budgets: [],
+      debts: [],
+      debtPayments: [],
+      goals: [],
+      contributions: [],
+      recurring: [],
+      settings: {},
+    ));
+  }
+
+  // -------------------------------------------------------------------------
+  // ورود با شمارهٔ موبایل و کد پیامکی
+  // -------------------------------------------------------------------------
+
+  Future<OtpRequestResult> requestOtp(String phone) async {
+    try {
+      return await repository.backend.requestOtp(phone);
+    } on ApiException catch (e) {
+      throw AppException(e.message);
+    }
+  }
+
+  Future<void> verifyOtp(String phone, String code) async {
+    try {
+      final user = await repository.backend.verifyOtp(phone, code);
+      _user = user;
+      _loggedIn = true;
+      _needsName = user.name.trim().isEmpty;
+      _loadError = null;
+      repository.clear();
+      _apply(await repository.loadAll());
+      notifyListeners();
+      if (notificationsEnabled) {
+        await _notifications.init();
+        await _notifications.syncAll(_recurring);
+      }
+    } on ApiException catch (e) {
+      throw AppException(e.message);
+    }
+  }
+
+  /// ثبت نام نمایشی بعد از ورود. اسم خالی یا ردشده به «کاربر» تبدیل می‌شود.
+  /// ورودهای بعدی فقط با شماره و کد پیامکی است و این پرسش تکرار نمی‌شود.
+  Future<void> submitName(String rawName) async {
+    final raw = rawName.trim();
+    if (raw.length > 40) throw const AppException('نام نباید بیشتر از ۴۰ نویسه باشد.');
+    final name = raw.isEmpty ? 'کاربر' : raw;
+    try {
+      final updated = await repository.backend.updateName(name);
+      _user = updated;
+      _needsName = false;
+      try {
+        await repository.setSetting('user_name', name);
+      } on AppException {
+        // نام روی حساب ذخیره شد؛ اگر همگام‌سازی تنظیمات ممکن نشد، ورود ادامه دارد.
+      }
+      await reload();
+      notifyListeners();
+    } on ApiException catch (e) {
+      throw AppException(e.message);
+    }
+  }
+
+  Future<void> logout() async {
+    try {
+      await repository.backend.logout();
+    } finally {
+      repository.clear();
+      _loggedIn = false;
+      _needsName = false;
+      _user = null;
+      _applyEmpty();
+      notifyListeners();
+    }
+  }
+
+  /// همگام‌سازی: گرفتن دوبارهٔ داده‌ها از سرور (مثلاً تغییرات گوشی دیگر).
+  Future<void> refreshFromServer() async {
+    try {
+      await repository.refresh();
+      _apply(await repository.loadAll());
+      notifyListeners();
+    } on AppException {
+      rethrow;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        await handleSessionExpired();
+      }
+      throw AppException(e.message);
+    }
+  }
+
+  Future<void> handleSessionExpired() async {
+    await repository.backend.clearSession();
+    repository.clear();
+    _loggedIn = false;
+    _needsName = false;
+    _user = null;
+    _applyEmpty();
+    notifyListeners();
   }
 
   Future<void> reload() async {
@@ -288,8 +429,11 @@ class AppState extends ChangeNotifier {
   // -------------------------------------------------------------------------
 
   String get userName {
-    final name = _settings['user_name']?.trim();
-    return (name == null || name.isEmpty) ? 'دوست من' : name;
+    final fromSettings = _settings['user_name']?.trim();
+    if (fromSettings != null && fromSettings.isNotEmpty) return fromSettings;
+    final fromAccount = _user?.name.trim();
+    if (fromAccount != null && fromAccount.isNotEmpty) return fromAccount;
+    return 'کاربر';
   }
 
   ThemeMode get themeMode {
@@ -311,6 +455,11 @@ class AppState extends ChangeNotifier {
     final clean = name.trim();
     if (clean.isEmpty) throw const AppException('نام نمی‌تواند خالی باشد.');
     if (clean.length > 30) throw const AppException('نام نباید بیشتر از ۳۰ نویسه باشد.');
+    try {
+      _user = await repository.backend.updateName(clean);
+    } on ApiException catch (e) {
+      throw AppException(e.message);
+    }
     await _mutate(() => repository.setSetting('user_name', clean));
   }
 
@@ -403,4 +552,40 @@ class AppState extends ChangeNotifier {
       _mutate(() => repository.skipRecurring(recurring), syncNotifications: true);
 
   Future<void> reloadAll() => reload();
+
+  // -------------------------------------------------------------------------
+  // پشتیبان آنلاین
+  // -------------------------------------------------------------------------
+
+  Future<BackupInfo> createOnlineBackup() async {
+    try {
+      return await repository.createOnlineBackup();
+    } on AppException {
+      rethrow;
+    } on ApiException catch (e) {
+      throw AppException(e.message);
+    }
+  }
+
+  Future<List<BackupInfo>> listOnlineBackups() async {
+    try {
+      return await repository.listOnlineBackups();
+    } on AppException {
+      rethrow;
+    } on ApiException catch (e) {
+      throw AppException(e.message);
+    }
+  }
+
+  Future<int> restoreOnlineBackup(int id) async {
+    final count = await repository.restoreOnlineBackup(id);
+    await reload();
+    return count;
+  }
+
+  Future<int> restoreFromJson(Map<String, dynamic> backup) async {
+    final count = await repository.restoreFromJson(backup);
+    await reload();
+    return count;
+  }
 }
