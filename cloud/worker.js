@@ -745,19 +745,7 @@ export default {
         return env.ASSETS.fetch(new Request(assetUrl.toString(), { method }));
       }
 
-      // --- APK download ---------------------------------------------------
-      if (path === '/kharjban-2.1.2.apk') {
-        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed();
-        const obj = await env.FILES.get('apk/kharjban-2.1.2.apk');
-        if (!obj) return fail('فایل پیدا نشد.', 404);
-        const headers = new Headers();
-        headers.set('Content-Type', 'application/vnd.android.package-archive');
-        headers.set('Content-Disposition', 'attachment; filename="kharjban-2.1.2.apk"');
-        headers.set('Content-Length', String(obj.size));
-        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-        headers.set('ETag', obj.httpEtag);
-        return new Response(method === 'HEAD' ? null : obj.body, { status: 200, headers });
-      }
+      // APK is not served from this server. Download only from GitHub Releases.
 
       if (!path.startsWith('/api/')) {
         if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed();

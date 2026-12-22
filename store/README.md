@@ -12,9 +12,9 @@
 
 ## نشانی‌ها
 
-- صفحهٔ دانلود: https://kharjban-cloud-95swt9.freebuff.site
+- صفحهٔ انتشار گیت‌هاب (دانلود فقط از اینجا): https://github.com/ghodsidev011/kharjban/releases/latest
 - سیاست حریم خصوصی: https://kharjban-cloud-95swt9.freebuff.site/privacy
-- لینک مستقیم APK: https://kharjban-cloud-95swt9.freebuff.site/kharjban-2.1.1.apk
+- لینک مستقیم APK (گیت‌هاب): https://github.com/ghodsidev011/kharjban/releases/download/v2.1.2/kharjban-2.1.2.apk
 - ایمیل پشتیبانی: rooyaa.studio@gmail.com
 
 ## کلید امضا

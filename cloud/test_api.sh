@@ -21,7 +21,8 @@ check "health ok" "$R" '"ok":true'
 
 echo "-- pages"
 R=$(curl -sS "$BASE/"); check "index has app name" "$R" 'خرج‌بان'
-check "index has 2.1.2 apk link" "$R" 'kharjban-2.1.2.apk'
+if echo "$R" | grep -q 'kharjban-2.1.2.apk'; then fail "index has no apk link"; else pass "index has no apk link"; fi
+check "index is server notice" "$R" 'فقط سرور خرج‌بان'
 check "index has privacy link" "$R" 'privacy'
 R=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/admin"); check "admin page 200" "$R" '200'
 R=$(curl -sS "$BASE/privacy"); check "privacy page 200" "$R" 'سیاست حریم خصوصی'
@@ -195,9 +196,9 @@ check "second device gets recurring" "$R" '"title":"اجارهٔ خانه"'
 check "second device gets settings" "$R" '"theme_mode":"dark"'
 check "second device gets lock settings" "$R" '"lock_enabled":"1"'
 
-echo "-- apk"
+echo "-- apk (not served from server)"
 R=$(curl -sS -o /dev/null -w '%{http_code}' -I "$BASE/kharjban-2.1.2.apk"); echo "apk status: $R"
-check "apk 2.1.2 available" "$R" '200'
+check "apk 2.1.2 not served" "$R" '404'
 R=$(curl -sS -o /dev/null -w '%{http_code}' -I "$BASE/kharjban-2.1.1.apk"); check "old apk 2.1.1 removed" "$R" '404'
 
 if [ "$FAIL" = "0" ]; then echo "ALL TESTS PASSED"; else echo "SOME TESTS FAILED"; exit 1; fi
