@@ -8,7 +8,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const ADMIN_PASS = 'test-admin-pass-123';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kharjban-test-'));
-const apkPath = path.join(tmpDir, 'kharjban-2.1.1.apk');
+const apkPath = path.join(tmpDir, 'kharjban-2.1.2.apk');
 fs.writeFileSync(apkPath, 'FAKE-APK-CONTENT');
 
 process.env.ADMIN_PASSWORD = ADMIN_PASS;
@@ -69,7 +69,7 @@ test('health and static pages', async () => {
   r = await call('GET', '/');
   assert.equal(r.status, 200);
   assert.match(r.text, /خرج‌بان/);
-  assert.match(r.text, /kharjban-2\.1\.1\.apk/);
+  assert.match(r.text, /kharjban-2\.1\.2\.apk/);
   assert.match(r.text, /privacy/);
 
   r = await call('GET', '/admin');
@@ -95,17 +95,17 @@ test('health and static pages', async () => {
 });
 
 test('apk download', async () => {
-  let r = await fetch(BASE + '/kharjban-2.1.1.apk', { method: 'HEAD' });
+  let r = await fetch(BASE + '/kharjban-2.1.2.apk', { method: 'HEAD' });
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('content-type'), 'application/vnd.android.package-archive');
-  assert.match(r.headers.get('content-disposition') || '', /kharjban-2\.1\.1\.apk/);
-  assert.equal(r.headers.get('etag'), '"kharjban-2.1.1"');
+  assert.match(r.headers.get('content-disposition') || '', /kharjban-2\.1\.2\.apk/);
+  assert.equal(r.headers.get('etag'), '"kharjban-2.1.2"');
 
-  r = await call('GET', '/kharjban-2.1.1.apk');
+  r = await call('GET', '/kharjban-2.1.2.apk');
   assert.equal(r.status, 200);
   assert.equal(r.text, 'FAKE-APK-CONTENT');
 
-  r = await call('HEAD', '/kharjban-2.1.0.apk');
+  r = await call('HEAD', '/kharjban-2.1.1.apk');
   assert.equal(r.status, 404);
 });
 

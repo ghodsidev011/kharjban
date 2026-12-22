@@ -10,9 +10,9 @@ import { createApp, ensureSchema } from './app.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const publicDir = path.resolve(process.env.PUBLIC_DIR || path.join(rootDir, 'public'));
-const apkPath = path.resolve(process.env.APK_PATH || path.join(publicDir, 'kharjban-2.1.1.apk'));
+const apkPath = path.resolve(process.env.APK_PATH || path.join(publicDir, 'kharjban-2.1.2.apk'));
 const PORT = Number(process.env.PORT || 3000);
-const APK_ROUTES = { '/kharjban-2.1.1.apk': 'kharjban-2.1.1.apk' };
+const APK_ROUTES = { '/kharjban-2.1.2.apk': 'kharjban-2.1.2.apk' };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -122,7 +122,7 @@ async function serveStatic(req, res, pathname) {
 export async function createServer(options = {}) {
   const app = createApp({ pool: options.pool, env: process.env });
   if (options.pool) await ensureSchema(options.pool);
-  const apkHttpEtag = options.apkHttpEtag || '"kharjban-2.1.1"';
+  const apkHttpEtag = options.apkHttpEtag || '"kharjban-2.1.2"';
 
   const server = http.createServer(async (req, res) => {
     try {

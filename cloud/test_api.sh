@@ -21,7 +21,7 @@ check "health ok" "$R" '"ok":true'
 
 echo "-- pages"
 R=$(curl -sS "$BASE/"); check "index has app name" "$R" 'خرج‌بان'
-check "index has 2.1.1 apk link" "$R" 'kharjban-2.1.1.apk'
+check "index has 2.1.2 apk link" "$R" 'kharjban-2.1.2.apk'
 check "index has privacy link" "$R" 'privacy'
 R=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/admin"); check "admin page 200" "$R" '200'
 R=$(curl -sS "$BASE/privacy"); check "privacy page 200" "$R" 'سیاست حریم خصوصی'
@@ -196,8 +196,8 @@ check "second device gets settings" "$R" '"theme_mode":"dark"'
 check "second device gets lock settings" "$R" '"lock_enabled":"1"'
 
 echo "-- apk"
-R=$(curl -sS -o /dev/null -w '%{http_code}' -I "$BASE/kharjban-2.1.1.apk"); echo "apk status: $R"
-check "apk 2.1.1 available" "$R" '200'
-R=$(curl -sS -o /dev/null -w '%{http_code}' -I "$BASE/kharjban-2.1.0.apk"); check "old apk 2.1.0 removed" "$R" '404'
+R=$(curl -sS -o /dev/null -w '%{http_code}' -I "$BASE/kharjban-2.1.2.apk"); echo "apk status: $R"
+check "apk 2.1.2 available" "$R" '200'
+R=$(curl -sS -o /dev/null -w '%{http_code}' -I "$BASE/kharjban-2.1.1.apk"); check "old apk 2.1.1 removed" "$R" '404'
 
 if [ "$FAIL" = "0" ]; then echo "ALL TESTS PASSED"; else echo "SOME TESTS FAILED"; exit 1; fi

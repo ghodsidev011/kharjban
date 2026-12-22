@@ -8,7 +8,7 @@
 ## سرور آنلاین (API + پنل مدیریت)
 
 - آدرس سرور: `https://kharjban-cloud-95swt9.freebuff.site`
-- صفحهٔ دانلود: `/` — فایل نصبی: `https://kharjban-cloud-95swt9.freebuff.site/kharjban-2.1.1.apk`
+- صفحهٔ دانلود: `/` — فایل نصبی: `https://kharjban-cloud-95swt9.freebuff.site/kharjban-2.1.2.apk`
 - سیاست حریم خصوصی: `https://kharjban-cloud-95swt9.freebuff.site/privacy`
 - پنل مدیریت وب: `https://kharjban-cloud-95swt9.freebuff.site/admin`
 - کد سرور در پوشهٔ `cloud/` است: `cloud/worker.js` (API و پنل)، `cloud/public/index.html` (صفحهٔ دانلود)، `cloud/public/privacy.html` (سیاست حریم خصوصی)، `cloud/public/admin.html` (پنل مدیریت)، `cloud/manifest.json` (فایل استقرار در Freebuff Sites).
@@ -60,6 +60,14 @@
 - نیازمندی: اندروید ۷ (API 24) یا بالاتر؛ اینترنت برای ورود و ذخیرهٔ داده‌ها
 - APK با کلید ریلیز دائمی (`android/keystore/kharjban-release.jks`) امضا شده است و برای انتشار در بازار و مایکت آماده است. رمزهای کلید در `android/key.properties` هستند؛ هر دو در `.gitignore` قرار دارند. در CI، کلید و رمزهایش از GitHub Secrets (`KEYSTORE_BASE64`، `KEYSTORE_PASSWORD`، `KEY_PASSWORD`، `KEY_ALIAS`) خوانده می‌شوند و هرگز در مخزن نیستند.
 - اطلاعات فروشگاه (نام، توضیح کوتاه و کامل، آیکون، اسکرین‌شات‌ها، ایمیل پشتیبانی) در پوشهٔ `store/` آماده شده است.
+
+### اگر نصب نشد
+
+- **اول نسخهٔ قبلی را حذف کن.** نسخه‌های قبلی (۲٫۱٫۱ و قبل‌تر) با کلید امضای دیگری ساخته شده‌اند؛ اندروید اجازهٔ نصب ۲٫۱٫۲ را روی آن‌ها نمی‌دهد و ممکن است فقط «برنامه نصب نشد» بدهد یا بی‌صدا رد کند. برنامه را از تنظیمات گوشی حذف کن (داده‌ها روی سرور می‌مانند و بعد از ورود برمی‌گردند) و دوباره APK را نصب کن.
+- **اجازهٔ نصب از منابع دیگر را روشن کن.** اندروید ۸ و بالاتر: تنظیمات → برنامه‌ها → دسترسی ویژه → نصب برنامه‌های ناشناس → مرورگر یا مدیر فایلی که APK را باز می‌کند را مجاز کن. اندروید ۷: تنظیمات → امنیت → منابع ناشناس را روشن کن.
+- **یا با adb نصب کن:** `adb install kharjban-2.1.2.apk`. اگر خطای `INSTALL_FAILED_UPDATE_INCOMPATIBLE` داد، اول `adb uninstall ir.rooyaa.kharjban` را بزن و بعد دوباره `adb install kharjban-2.1.2.apk`.
+- APK برای اندروید ۷ (API 24) و بالاتر است و هر سه معماری arm64-v8a، armeabi-v7a و x86_64 را دارد.
+- اگر گوشی پیام خطای مشخصی داد، همان متن پیام را بفرست.
 
 ## امکانات
 
