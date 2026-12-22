@@ -38,8 +38,42 @@ jobs:
       - name: Test
         run: flutter test test/core_test.dart test/repository_test.dart test/app_flow_test.dart
 
+      - name: Configure release signing key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ]; then
+            echo "Release signing secrets are missing (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_PASSWORD, KEY_ALIAS)." >&2
+            exit 1
+          fi
+          mkdir -p android/keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/keystore/kharjban-release.jks
+          {
+            printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'storeFile=keystore/kharjban-release.jks\n'
+          } > android/key.properties
+
       - name: Build release APK
         run: flutter build apk --release
+
+      - name: Verify APK signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then APKSIGNER=$(ls /usr/local/lib/android/sdk/build-tools/*/apksigner | sort -V | tail -1); fi
+          "$APKSIGNER" verify --print-certs --verbose build/app/outputs/flutter-apk/app-release.apk
+          if "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -qi 'CN=Android Debug'; then
+            echo "APK is signed with the debug key; refusing to release." >&2
+            exit 1
+          fi
 
       - name: Name APK
         shell: bash
@@ -47,6 +81,11 @@ jobs:
           NAME="kharjban-${GITHUB_REF_NAME#v}.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$NAME"
           echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Remove signing files
+        if: always()
+        run: |
+          rm -f android/key.properties android/keystore/kharjban-release.jks
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -62,8 +101,7 @@ jobs:
           files: ${{ env.APK_NAME }}
           generate_release_notes: true
           body: |
-            نسخهٔ اندروید «خرج‌بان» — مدیریت مالی شخصی آفلاین، فارسی و راست‌به‌چپ.
+            نسخهٔ اندروید «خرج‌بان» — مدیریت مالی شخصی آنلاین، فارسی و راست‌به‌چپ.
 
             - فایل نصبی: `${{ env.APK_NAME }}` (اندروید ۷ و بالاتر)
-            - همهٔ داده‌ها روی دستگاه می‌ماند؛ بدون ثبت‌نام و بدون اینترنت.
-            - این APK با کلید دیباگ امضا شده و برای نصب شخصی مناسب است.
+            - این APK با کلید ریلیز دائمی پروژه امضا شده است (نه کلید دیباگ) و برای بازار و مایکت آماده است.
