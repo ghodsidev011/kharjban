@@ -145,7 +145,10 @@ abstract class ApiBackend {
   Future<void> clearSession();
 
   Future<Map<String, dynamic>> fetchData();
-  Future<void> pushData(Map<String, dynamic> collections, Map<String, String> settings);
+
+  /// نسخهٔ کامل داده‌ها را روی سرور جایگزین می‌کند و زمان به‌روزرسانی تازه را برمی‌گرداند.
+  /// [baseUpdatedAt] آخرین زمان به‌روزرسانی‌ای است که این گوشی دیده؛ اگر سرور چیز تازه‌تری داشته باشد، خطای ۴۰۹ برمی‌گردد.
+  Future<String?> pushData(Map<String, dynamic> collections, Map<String, String> settings, {String? baseUpdatedAt});
 
   Future<BackupInfo> createBackup();
   Future<List<BackupInfo>> listBackups();
@@ -169,6 +172,11 @@ class ApiClient implements ApiBackend {
   final String baseUrl;
   final TokenStore _tokens;
 
+  /// یک اتصال مشترک برای همهٔ درخواست‌ها تا هر بار دست‌دادن امن (TLS) تکرار نشود.
+  late final HttpClient _http = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 12)
+    ..idleTimeout = const Duration(seconds: 45);
+
   Uri _uri(String path, [Map<String, String>? query]) {
     final uri = Uri.parse('$baseUrl$path');
     return query == null || query.isEmpty ? uri : uri.replace(queryParameters: query);
@@ -184,9 +192,31 @@ class ApiClient implements ApiBackend {
     Map<String, String>? query,
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    // خواندن (GET) بی‌خطر است و در صورت خطای موقت شبکه یک بار دیگر تلاش می‌شود.
+    final attempts = method == 'GET' ? 2 : 1;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await _sendOnce(method, path, body: body, bytes: bytes, contentType: contentType, auth: auth, query: query, timeout: timeout);
+      } on ApiException catch (e) {
+        final transient = e.status == null || e.status! >= 500;
+        if (attempt >= attempts || !transient) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 500 * attempt));
+      }
+    }
+  }
+
+  Future<_RawResponse> _sendOnce(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    List<int>? bytes,
+    String? contentType,
+    bool auth = true,
+    Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
     try {
-      final request = await client.openUrl(method, _uri(path, query)).timeout(const Duration(seconds: 15));
+      final request = await _http.openUrl(method, _uri(path, query)).timeout(const Duration(seconds: 12));
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (auth) {
         final token = await _tokens.read();
@@ -220,8 +250,6 @@ class ApiClient implements ApiBackend {
       rethrow;
     } catch (_) {
       throw const ApiException('ارتباط با سرور برقرار نشد. دوباره تلاش کنید.');
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -321,8 +349,14 @@ class ApiClient implements ApiBackend {
   }
 
   @override
-  Future<void> pushData(Map<String, dynamic> collections, Map<String, String> settings) async {
-    _json(await _send('PUT', '/api/data', body: {'collections': collections, 'settings': settings}));
+  Future<String?> pushData(Map<String, dynamic> collections, Map<String, String> settings, {String? baseUpdatedAt}) async {
+    final res = _json(await _send(
+      'PUT',
+      '/api/data',
+      body: {'collections': collections, 'settings': settings, 'base_updated_at': baseUpdatedAt},
+    ));
+    final updated = res['updated_at'];
+    return updated is String && updated.isNotEmpty ? updated : null;
   }
 
   // -------------------------------------------------------------------------

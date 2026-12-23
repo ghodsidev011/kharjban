@@ -29,12 +29,15 @@ class AppState extends ChangeNotifier {
   List<Budget> _budgets = const [];
   List<Debt> _debts = const [];
   List<DebtPayment> _debtPayments = const [];
+  List<DebtEntry> _debtEntries = const [];
   List<Goal> _goals = const [];
   List<GoalContribution> _contributions = const [];
   List<Recurring> _recurring = const [];
   Map<String, String> _settings = const {};
   Map<int, Account> _accountIndex = const {};
   Map<int, Category> _categoryIndex = const {};
+  Map<int, int>? _balanceCache;
+  Map<String, List<int>>? _monthCache;
 
   bool _loading = true;
   String? _loadError;
@@ -105,6 +108,7 @@ class AppState extends ChangeNotifier {
       budgets: [],
       debts: [],
       debtPayments: [],
+      debtEntries: [],
       goals: [],
       contributions: [],
       recurring: [],
@@ -209,6 +213,21 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// گرفتن بی‌صداى داده‌های تازه از سرور (مثلاً وقتی برنامه از حالت خواب برمی‌گردد).
+  /// اگر شبکه در دسترس نباشد، برنامه با داده‌های فعلی ادامه می‌دهد.
+  Future<void> refreshSilently() async {
+    if (!_loggedIn || _loading) return;
+    try {
+      await repository.refresh();
+      _apply(await repository.loadAll());
+      notifyListeners();
+    } on AppException catch (e) {
+      if (e.message.contains('وارد حساب')) await handleSessionExpired();
+    } catch (_) {
+      // بی‌صدا رد می‌شود؛ دادهٔ فعلی دست‌نخورده می‌ماند.
+    }
+  }
+
   void _apply(AppData data) {
     _accounts = data.accounts;
     _categories = data.categories;
@@ -216,12 +235,15 @@ class AppState extends ChangeNotifier {
     _budgets = data.budgets;
     _debts = data.debts;
     _debtPayments = data.debtPayments;
+    _debtEntries = data.debtEntries;
     _goals = data.goals;
     _contributions = data.contributions;
     _recurring = data.recurring;
     _settings = data.settings;
     _accountIndex = {for (final a in _accounts) if (a.id != null) a.id!: a};
     _categoryIndex = {for (final c in _categories) if (c.id != null) c.id!: c};
+    _balanceCache = null;
+    _monthCache = null;
   }
 
   Future<T> _mutate<T>(Future<T> Function() action, {bool syncNotifications = false}) async {
@@ -244,6 +266,7 @@ class AppState extends ChangeNotifier {
   List<Budget> get budgets => _budgets;
   List<Debt> get debts => _debts;
   List<DebtPayment> get debtPayments => _debtPayments;
+  List<DebtEntry> get debtEntries => _debtEntries;
   List<Goal> get goals => _goals;
   List<GoalContribution> get contributions => _contributions;
   List<Recurring> get recurringList => _recurring;
@@ -310,8 +333,51 @@ class AppState extends ChangeNotifier {
   // محاسبات مالی
   // -------------------------------------------------------------------------
 
+  /// جمع موجودی همهٔ حساب‌ها و جمع درآمد/هزینهٔ هر ماه را یک بار حساب می‌کند
+  /// تا در هر بار ساختن صفحه دوباره روی همهٔ تراکنش‌ها حلقه زده نشود.
+  void _ensureBalanceCache() {
+    if (_balanceCache != null) return;
+    final map = <int, int>{};
+    for (final a in _accounts) {
+      if (a.id != null) map[a.id!] = a.initialBalance;
+    }
+    for (final t in _txns) {
+      if (t.isIncome) {
+        map[t.accountId] = (map[t.accountId] ?? 0) + t.amount;
+      } else {
+        // هزینه یا انتقال از مبدأ
+        map[t.accountId] = (map[t.accountId] ?? 0) - t.amount;
+      }
+      if (t.isTransfer && t.toAccountId != null) {
+        map[t.toAccountId!] = (map[t.toAccountId!] ?? 0) + t.amount;
+      }
+    }
+    _balanceCache = map;
+  }
+
+  void _ensureMonthCache() {
+    if (_monthCache != null) return;
+    final map = <String, List<int>>{};
+    for (final t in _txns) {
+      if (!t.isIncome && !t.isExpense) continue;
+      final j = JalaliDate.fromDateTime(t.date);
+      final key = '${j.year}-${j.month}';
+      final slot = map.putIfAbsent(key, () => [0, 0]);
+      if (t.isIncome) {
+        slot[0] += t.amount;
+      } else {
+        slot[1] += t.amount;
+      }
+    }
+    _monthCache = map;
+  }
+
   /// موجودی حساب با احتساب همهٔ تراکنش‌ها. [excludeTxnId] برای ویرایش تراکنش.
   int accountBalance(int id, {int? excludeTxnId}) {
+    if (excludeTxnId == null) {
+      _ensureBalanceCache();
+      return _balanceCache![id] ?? 0;
+    }
     final account = accountById(id);
     var balance = account?.initialBalance ?? 0;
     for (final t in _txns) {
@@ -333,21 +399,13 @@ class AppState extends ChangeNotifier {
   int get totalBalance => activeAccounts.fold(0, (sum, a) => sum + accountBalance(a.id!));
 
   int incomeInMonth(int jy, int jm) {
-    var total = 0;
-    for (final t in _txns) {
-      if (!t.isIncome || !_inJalaliMonth(t.date, jy, jm)) continue;
-      total += t.amount;
-    }
-    return total;
+    _ensureMonthCache();
+    return _monthCache!['$jy-$jm']?[0] ?? 0;
   }
 
   int expenseInMonth(int jy, int jm) {
-    var total = 0;
-    for (final t in _txns) {
-      if (!t.isExpense || !_inJalaliMonth(t.date, jy, jm)) continue;
-      total += t.amount;
-    }
-    return total;
+    _ensureMonthCache();
+    return _monthCache!['$jy-$jm']?[1] ?? 0;
   }
 
   int txnNetInMonth(int jy, int jm) => incomeInMonth(jy, jm) - expenseInMonth(jy, jm);
@@ -392,9 +450,26 @@ class AppState extends ChangeNotifier {
     return total;
   }
 
-  int debtRemaining(Debt debt) => math.max(0, debt.totalAmount - debtPaid(debt.id ?? 0));
+  List<DebtEntry> entriesForDebt(int debtId) =>
+      _debtEntries.where((e) => e.debtId == debtId).toList();
 
-  double debtProgress(Debt debt) => debt.totalAmount <= 0 ? 0 : (debtPaid(debt.id ?? 0) / debt.totalAmount).clamp(0.0, 1.0);
+  int entriesTotalForDebt(int debtId) {
+    var total = 0;
+    for (final e in _debtEntries) {
+      if (e.debtId == debtId) total += e.amount;
+    }
+    return total;
+  }
+
+  /// مبلغ کل بدهی/طلب = مبلغ پایه (یا مبلغ ثبت‌شده در نسخه‌های قبلی) + جمع ثبت‌های خرده‌خرده.
+  int debtTotal(Debt debt) => debt.totalAmount + entriesTotalForDebt(debt.id ?? 0);
+
+  int debtRemaining(Debt debt) => math.max(0, debtTotal(debt) - debtPaid(debt.id ?? 0));
+
+  double debtProgress(Debt debt) {
+    final total = debtTotal(debt);
+    return total <= 0 ? 0 : (debtPaid(debt.id ?? 0) / total).clamp(0.0, 1.0);
+  }
 
   List<DebtPayment> paymentsForDebt(int debtId) => _debtPayments.where((p) => p.debtId == debtId).toList();
 
@@ -472,12 +547,12 @@ class AppState extends ChangeNotifier {
     if (error != null) throw AppException(error);
     final salt = PinHasher.generateSalt();
     final hash = PinHasher.hash(pin, salt);
-    await _mutate(() async {
-      await repository.setSetting('pin_salt', salt);
-      await repository.setSetting('pin_hash', hash);
-      await repository.setSetting('pin_length', pin.length.toString());
-      await repository.setSetting('lock_enabled', '1');
-    });
+    await _mutate(() => repository.setSettings({
+          'pin_salt': salt,
+          'pin_hash': hash,
+          'pin_length': pin.length.toString(),
+          'lock_enabled': '1',
+        }));
   }
 
   Future<void> changePin(String newPin) async {
@@ -485,11 +560,11 @@ class AppState extends ChangeNotifier {
     if (error != null) throw AppException(error);
     final salt = PinHasher.generateSalt();
     final hash = PinHasher.hash(newPin, salt);
-    await _mutate(() async {
-      await repository.setSetting('pin_salt', salt);
-      await repository.setSetting('pin_hash', hash);
-      await repository.setSetting('pin_length', newPin.length.toString());
-    });
+    await _mutate(() => repository.setSettings({
+          'pin_salt': salt,
+          'pin_hash': hash,
+          'pin_length': newPin.length.toString(),
+        }));
   }
 
   bool verifyPin(String pin) {
@@ -500,13 +575,13 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disableLock() async {
-    await _mutate(() async {
-      await repository.setSetting('lock_enabled', null);
-      await repository.setSetting('pin_hash', null);
-      await repository.setSetting('pin_salt', null);
-      await repository.setSetting('pin_length', null);
-      await repository.setSetting('biometric_enabled', null);
-    });
+    await _mutate(() => repository.setSettings({
+          'lock_enabled': null,
+          'pin_hash': null,
+          'pin_salt': null,
+          'pin_length': null,
+          'biometric_enabled': null,
+        }));
   }
 
   Future<void> setBiometric(bool enabled) async {
@@ -532,9 +607,13 @@ class AppState extends ChangeNotifier {
       _mutate(() => repository.copyBudgets(fromJy, fromJm, toJy, toJm));
 
   Future<int> saveDebt(Debt debt) => _mutate(() => repository.saveDebt(debt));
+  Future<int> saveDebtWithEntries(Debt debt, List<DebtEntry> entries) =>
+      _mutate(() => repository.saveDebtWithEntries(debt, entries));
   Future<void> deleteDebt(int id) => _mutate(() => repository.deleteDebt(id));
   Future<int> addDebtPayment(DebtPayment payment) => _mutate(() => repository.addDebtPayment(payment));
   Future<void> deleteDebtPayment(int id) => _mutate(() => repository.deleteDebtPayment(id));
+  Future<int> saveDebtEntry(DebtEntry entry) => _mutate(() => repository.saveDebtEntry(entry));
+  Future<void> deleteDebtEntry(int id) => _mutate(() => repository.deleteDebtEntry(id));
 
   Future<int> saveGoal(Goal goal) => _mutate(() => repository.saveGoal(goal));
   Future<void> deleteGoal(int id) => _mutate(() => repository.deleteGoal(id));

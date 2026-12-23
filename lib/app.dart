@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -67,6 +69,8 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
       if (app.lockEnabled && !_locked) {
         setState(() => _locked = true);
       }
+      // تغییرهای گوشی دیگر را وقتی برنامه دوباره باز می‌شود بگیر.
+      if (!app.lockEnabled) unawaited(app.refreshSilently());
     }
   }
 

@@ -48,7 +48,9 @@ class _DebtsScreenState extends State<DebtsScreen> {
       ),
       body: SafeArea(
         bottom: false,
-        child: ListView(
+        child: RefreshIndicator(
+          onRefresh: () => context.read<AppState>().refreshSilently(),
+          child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
           children: [
@@ -105,6 +107,7 @@ class _DebtsScreenState extends State<DebtsScreen> {
                   child: _DebtCard(debt: debt),
                 ),
           ],
+          ),
         ),
       ),
     );
@@ -179,6 +182,8 @@ class _DebtCard extends StatelessWidget {
     final state = context.watch<AppState>();
     final color = debt.isReceivable ? AppColors.income : AppColors.expense;
     final paid = state.debtPaid(debt.id!);
+    final total = state.debtTotal(debt);
+    final entriesCount = state.entriesForDebt(debt.id!).length;
     final remaining = state.debtRemaining(debt);
     final ratio = state.debtProgress(debt);
     final settled = remaining <= 0;
@@ -235,6 +240,7 @@ class _DebtCard extends StatelessWidget {
                         Text(
                           [
                             if (debt.counterparty != null && debt.counterparty!.trim().isNotEmpty) debt.counterparty!.trim(),
+                            if (entriesCount > 0) '${Fa.digits(entriesCount)} ثبت',
                             'سررسید ${faDate(debt.dueDate, year: false)}',
                           ].join(' • '),
                           maxLines: 1,
@@ -272,8 +278,8 @@ class _DebtCard extends StatelessWidget {
                 children: [
                   Text(
                     settled
-                        ? 'همهٔ ${Fa.number(debt.totalAmount)} تومان پرداخت/دریافت شد'
-                        : 'پرداخت‌شده: ${Fa.number(paid)} از ${Fa.number(debt.totalAmount)} تومان',
+                        ? 'همهٔ ${Fa.number(total)} تومان پرداخت/دریافت شد'
+                        : 'پرداخت‌شده: ${Fa.number(paid)} از ${Fa.number(total)} تومان',
                     style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11),
                   ),
                   const Spacer(),

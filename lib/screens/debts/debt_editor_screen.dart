@@ -10,8 +10,9 @@ import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/pickers.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
+import 'debt_entry_sheet.dart';
 
-/// ثبت یا ویرایش بدهی/طلب با تعداد اقساط و سررسید.
+/// ثبت یا ویرایش بدهی/طلب با تعداد اقساط، سررسید و ثبت‌های مبلغ خرده‌خرده.
 class DebtEditorScreen extends StatefulWidget {
   const DebtEditorScreen({super.key, this.existing});
 
@@ -34,6 +35,7 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
   int _accountId = 0;
   bool _saving = false;
   String? _error;
+  final List<DebtEntry> _newEntries = [];
 
   bool get _isEditing => widget.existing != null;
 
@@ -76,14 +78,20 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
     final state = context.read<AppState>();
-    final total = Fa.parseAmount(_totalController.text);
+    final total = Fa.parseAmount(_totalController.text) ?? 0;
     final count = int.tryParse(Fa.toLatinDigits(_countController.text.trim()));
+    final existingEntries = _isEditing ? state.entriesForDebt(widget.existing!.id!).length : 0;
+    final existingTotal = _isEditing ? state.entriesTotalForDebt(widget.existing!.id!) : 0;
+    final newTotal = _newEntries.fold<int>(0, (sum, e) => sum + e.amount);
+    final allTotal = total + existingTotal + newTotal;
     String? error;
-    if (total == null || total <= 0) {
+    if (total < 0) {
       error = 'مبلغ کل را درست وارد کنید.';
+    } else if (total == 0 && existingEntries == 0 && _newEntries.isEmpty) {
+      error = 'مبلغ کل یا حداقل یک ثبت با تاریخ و مبلغ وارد کنید.';
     } else if (count == null || count < 1 || count > 1000) {
       error = 'تعداد اقساط باید بین ۱ تا ۱۰۰۰ باشد.';
-    } else if (_isEditing && total < state.debtPaid(widget.existing!.id!)) {
+    } else if (_isEditing && allTotal < state.debtPaid(widget.existing!.id!)) {
       error = 'مبلغ کل نمی‌تواند کمتر از مبلغ پرداخت‌شده (${Fa.toman(state.debtPaid(widget.existing!.id!))}) باشد.';
     }
     if (error != null) {
@@ -96,13 +104,13 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
     });
     try {
       final e = widget.existing;
-      await state.saveDebt(
+      await state.saveDebtWithEntries(
         Debt(
           id: e?.id,
           title: _titleController.text.trim(),
           type: _type,
           counterparty: _counterpartyController.text.trim().isEmpty ? null : _counterpartyController.text.trim(),
-          totalAmount: total!,
+          totalAmount: total,
           installmentCount: count!,
           dueDate: _dueDate,
           accountId: _accountId == 0 ? null : _accountId,
@@ -110,6 +118,7 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
           archived: e?.archived ?? false,
           createdAt: e?.createdAt,
         ),
+        _newEntries,
       );
       if (!mounted) return;
       showAppSnack(context, _isEditing ? 'بدهی/طلب ویرایش شد.' : 'بدهی/طلب ثبت شد.');
@@ -118,8 +127,29 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = err is AppException ? err.message : 'ذخیره ممکن نشد.';
+        _error = err is AppException ? 'ذخیره نشد: ${err.message}' : 'ذخیره نشد. دوباره تلاش کنید.';
       });
+    }
+  }
+
+  Future<void> _addEntry() async {
+    final existing = widget.existing;
+    final draft = Debt(
+      id: existing?.id ?? 0,
+      title: _titleController.text.trim().isEmpty ? 'بدهی/طلب جدید' : _titleController.text.trim(),
+      type: _type,
+      totalAmount: 0,
+      dueDate: _dueDate,
+    );
+    final added = await showDebtEntrySheet(
+      context,
+      debt: draft,
+      onSave: (entry) async {
+        _newEntries.add(entry);
+      },
+    );
+    if (added == true && mounted) {
+      setState(() => _error = null);
     }
   }
 
@@ -128,10 +158,15 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
     final state = context.watch<AppState>();
     final accounts = state.activeAccounts;
     final hasPayments = _isEditing && state.paymentsForDebt(widget.existing!.id!).isNotEmpty;
-    final total = Fa.parseAmount(_totalController.text) ?? 0;
+    final baseTotal = Fa.parseAmount(_totalController.text) ?? 0;
+    final existingEntries = _isEditing ? state.entriesForDebt(widget.existing!.id!) : const <DebtEntry>[];
+    final existingEntriesTotal = existingEntries.fold<int>(0, (sum, e) => sum + e.amount);
+    final newEntriesTotal = _newEntries.fold<int>(0, (sum, e) => sum + e.amount);
+    final total = baseTotal + existingEntriesTotal + newEntriesTotal;
     final count = int.tryParse(Fa.toLatinDigits(_countController.text.trim())) ?? 0;
     final perInstallment = (total > 0 && count > 0) ? (total / count).ceil() : 0;
     final isReceivable = _type == 'receivable';
+    final color = isReceivable ? AppColors.income : AppColors.expense;
 
     return Scaffold(
       appBar: AppBar(
@@ -227,15 +262,20 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
                         inputFormatters: const [AmountInputFormatter()],
                         onChanged: (_) => setState(() {}),
                         validator: (v) {
-                          final value = Fa.parseAmount(v ?? '');
-                          if (value == null || value <= 0) return 'مبلغ کل را وارد کنید (بیشتر از صفر).';
+                          final text = (v ?? '').trim();
+                          if (text.isEmpty) return null;
+                          final value = Fa.parseAmount(text);
+                          if (value == null || value < 0) return 'مبلغ کل را درست وارد کنید.';
                           return null;
                         },
-                        decoration: const InputDecoration(
-                          labelText: 'مبلغ کل',
+                        decoration: InputDecoration(
+                          labelText: 'مبلغ کل (مبلغ یک‌جا)',
                           hintText: '0',
                           suffixText: 'تومان',
-                          prefixIcon: Icon(Icons.payments_outlined),
+                          prefixIcon: const Icon(Icons.payments_outlined),
+                          helperText: _isEditing
+                              ? 'برای اضافه‌کردن مبلغ‌های بعدی با تاریخ، از بخش «ثبت‌های مبلغ» پایین استفاده کنید.'
+                              : 'می‌توانید خالی بگذارید و مبلغ‌ها را خرده‌خرده با تاریخ ثبت کنید.',
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -263,6 +303,114 @@ class _DebtEditorScreenState extends State<DebtEditorScreen> {
                         value: _dueDate,
                         onChanged: (v) => setState(() => _dueDate = v),
                       ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.playlist_add_check_rounded, size: 19, color: color),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text('ثبت‌های مبلغ خرده‌خرده', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'هر مبلغی که در یک تاریخ اضافه شد را جداگانه ثبت کنید؛ مثلاً «در تاریخ فلان ۵۰۰ هزار تومان». مبلغ کل از جمع همهٔ ثبت‌ها به‌روز می‌شود.',
+                        style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.6),
+                      ),
+                      if (existingEntries.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'ثبت‌های قبلی (${Fa.digits(existingEntries.length)} ثبت — از صفحهٔ جزئیات قابل ویرایش یا حذف‌اند)',
+                          style: context.texts.labelSmall?.copyWith(color: context.secondaryText),
+                        ),
+                        const SizedBox(height: 4),
+                        for (final e in existingEntries)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    [faDate(e.date, year: false), if (e.note != null && e.note!.trim().isNotEmpty) e.note!.trim()].join(' • '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.texts.bodySmall?.copyWith(fontSize: 12),
+                                  ),
+                                ),
+                                Text(Fa.toman(e.amount), style: context.texts.labelMedium?.copyWith(fontSize: 12, fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
+                      ],
+                      if (_newEntries.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'ثبت‌های تازه (${Fa.digits(_newEntries.length)} ثبت)',
+                          style: context.texts.labelSmall?.copyWith(color: context.secondaryText),
+                        ),
+                        const SizedBox(height: 4),
+                        for (var i = 0; i < _newEntries.length; i++)
+                          Container(
+                            margin: const EdgeInsets.only(top: 6),
+                            padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.07),
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        faDate(_newEntries[i].date, weekday: true),
+                                        style: context.texts.bodySmall?.copyWith(fontSize: 10.5, color: context.secondaryText),
+                                      ),
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        [Fa.toman(_newEntries[i].amount), if (_newEntries[i].note != null) _newEntries[i].note!].join(' • '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: context.texts.titleSmall?.copyWith(fontSize: 12.5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'حذف ثبت',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(() => _newEntries.removeAt(i)),
+                                  icon: Icon(Icons.delete_outline_rounded, size: 19, color: context.secondaryText),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _saving ? null : _addEntry,
+                        icon: const Icon(Icons.add_rounded, size: 19),
+                        label: const Text('افزودن ثبت مبلغ'),
+                      ),
+                      if (total > 0) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'جمع کل: ${Fa.toman(total)}',
+                          style: context.texts.labelMedium?.copyWith(color: color, fontWeight: FontWeight.w700),
+                        ),
+                      ],
                     ],
                   ),
                 ),

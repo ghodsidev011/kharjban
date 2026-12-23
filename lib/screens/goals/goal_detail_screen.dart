@@ -47,8 +47,10 @@ class GoalDetailScreen extends StatelessWidget {
       if (!context.mounted) return;
       Navigator.pop(context);
       showAppSnack(context, 'هدف حذف شد.');
-    } catch (_) {
-      if (context.mounted) showAppSnack(context, 'حذف هدف ممکن نشد.', error: true);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 
@@ -65,8 +67,10 @@ class GoalDetailScreen extends StatelessWidget {
     try {
       await context.read<AppState>().deleteContribution(contribution.id!);
       if (context.mounted) showAppSnack(context, 'مبلغ از هدف برداشته شد.');
-    } catch (_) {
-      if (context.mounted) showAppSnack(context, 'حذف مبلغ ممکن نشد.', error: true);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 
@@ -467,7 +471,7 @@ class _ContributionSheetState extends State<_ContributionSheet> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = err is AppException ? err.message : 'ثبت مبلغ ممکن نشد.';
+        _error = err is AppException ? 'ذخیره نشد: ${err.message}' : 'ذخیره نشد. دوباره تلاش کنید.';
       });
     }
   }

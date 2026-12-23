@@ -57,7 +57,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) showAppSnack(context, 'نام نمایشی ذخیره شد.');
     } catch (e) {
       if (mounted) {
-        showAppSnack(context, e is AppException ? e.message : 'ذخیرهٔ نام ممکن نشد.', error: true);
+        showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
       }
     }
   }
@@ -126,14 +126,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await state.disableLock();
       if (mounted) showAppSnack(context, 'قفل ورود غیرفعال شد.');
-    } catch (_) {
-      if (mounted) showAppSnack(context, 'تغییر تنظیمات قفل ممکن نشد.', error: true);
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
+    }
+  }
+
+  Future<void> _setTheme(AppState state, String mode) async {
+    try {
+      await state.setThemeMode(mode);
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 
   Future<void> _toggleBiometric(AppState state, bool value) async {
     if (!value) {
-      await state.setBiometric(false);
+      try {
+        await state.setBiometric(false);
+      } catch (e) {
+        if (mounted) {
+          showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+        }
+        return;
+      }
       if (mounted) showAppSnack(context, 'ورود با اثر انگشت غیرفعال شد.');
       return;
     }
@@ -149,8 +168,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       showAppSnack(context, 'تأیید هویت انجام نشد؛ تنظیمات تغییری نکرد.', error: true);
       return;
     }
-    await state.setBiometric(true);
-    if (mounted) showAppSnack(context, 'ورود با اثر انگشت فعال شد.');
+    try {
+      await state.setBiometric(true);
+      if (mounted) showAppSnack(context, 'ورود با اثر انگشت فعال شد.');
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
+    }
   }
 
   Future<void> _exportJson(AppState state) async {
@@ -161,8 +186,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final file = await service.createJsonBackup();
       await service.shareFile(file, text: 'پشتیبان کامل خرج‌بان');
       if (mounted) showAppSnack(context, 'فایل پشتیبان کامل ساخته شد.');
-    } catch (_) {
-      if (mounted) showAppSnack(context, 'ساخت فایل پشتیبان ممکن نشد.', error: true);
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, 'ساخت فایل پشتیبان ممکن نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -293,8 +320,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final file = await service.createCsvExport();
       await service.shareFile(file, text: 'خروجی تراکنش‌های خرج‌بان (CSV)');
       if (mounted) showAppSnack(context, 'فایل CSV تراکنش‌ها ساخته شد.');
-    } catch (_) {
-      if (mounted) showAppSnack(context, 'ساخت خروجی CSV ممکن نشد.', error: true);
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, 'ساخت خروجی CSV ممکن نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -408,7 +437,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ButtonSegment(value: 'dark', label: Text('تاریک'), icon: Icon(Icons.dark_mode_outlined, size: 17)),
                       ],
                       selected: {state.themeModeValue},
-                      onSelectionChanged: (v) => state.setThemeMode(v.first),
+                      onSelectionChanged: (v) => _setTheme(state, v.first),
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -621,7 +650,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     leading: _tileIcon(context, Icons.account_balance_wallet_rounded, AppColors.brand),
                     title: Text('خرج‌بان', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                     subtitle: Text(
-                      'نسخهٔ ۲٫۱٫۳ • مدیریت مالی شخصی آنلاین',
+                      'نسخهٔ ۲٫۱٫۴ • مدیریت مالی شخصی آنلاین',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                     ),
                   ),

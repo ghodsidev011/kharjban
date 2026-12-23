@@ -280,6 +280,72 @@ void main() {
         throwsA(isA<AppException>()),
       );
     });
+
+    test('ثبت‌های مبلغ خرده‌خرده با تاریخ جمع و باقی‌مانده را به‌روز می‌کنند و روی سرور ذخیره می‌شوند', () async {
+      final debtId = await state.saveDebtWithEntries(
+        Debt(
+          title: 'قرض از علی',
+          type: 'payable',
+          counterparty: 'علی',
+          totalAmount: 0,
+          dueDate: day(1405, 10, 1),
+        ),
+        [
+          DebtEntry(debtId: 0, amount: 500000, date: day(1405, 9, 1), note: 'واریز اول'),
+          DebtEntry(debtId: 0, amount: 300000, date: day(1405, 9, 10), note: 'واریز دوم'),
+        ],
+      );
+      final debt = state.debtById(debtId)!;
+      expect(debt.counterparty, 'علی');
+      expect(state.entriesForDebt(debtId).length, 2);
+      expect(state.debtTotal(debt), 800000);
+      expect(state.debtRemaining(debt), 800000);
+
+      // ثبت جدید بعدی
+      final entryId = await state.saveDebtEntry(
+        DebtEntry(debtId: debtId, amount: 200000, date: day(1405, 9, 20)),
+      );
+      expect(state.debtTotal(debt), 1000000);
+
+      // ویرایش ثبت اشتباهی
+      final entry = state.entriesForDebt(debtId).singleWhere((e) => e.id == entryId);
+      await state.saveDebtEntry(entry.copyWith(amount: 150000, note: 'اصلاح شد'));
+      expect(state.debtTotal(debt), 950000);
+
+      // پرداخت بخشی از بدهی
+      await state.addDebtPayment(DebtPayment(debtId: debtId, amount: 500000, date: day(1405, 9, 21)));
+      expect(state.debtRemaining(debt), 450000);
+
+      // حذف ثبت
+      await state.deleteDebtEntry(entryId);
+      expect(state.entriesForDebt(debtId).length, 2);
+      expect(state.debtTotal(debt), 800000);
+
+      // داده روی سرور هم ذخیره شده است.
+      final raw = env.backend.rawData;
+      expect((raw['debt_entries'] as List).length, 2);
+      expect(((raw['debts'] as List).first as Map)['title'], 'قرض از علی');
+
+      // بدهی قدیمی با مبلغ یک‌جا بدون ثبت، همان مبلغ قبلی را نگه می‌دارد.
+      final legacyId = await state.saveDebt(Debt(title: 'وام قدیمی', type: 'payable', totalAmount: 120000, dueDate: day(1405, 11, 1)));
+      expect(state.debtTotal(state.debtById(legacyId)!), 120000);
+
+      // حذف بدهی، ثبت‌هایش را هم پاک می‌کند.
+      await state.deleteDebt(debtId);
+      expect(state.entriesForDebt(debtId), isEmpty);
+      expect((env.backend.rawData['debt_entries'] as List).length, 0);
+    });
+
+    test('تغییر هم‌زمان دو گوشی دادهٔ هم را پاک نمی‌کند', () async {
+      final second = AppState(repository: FinanceRepository(env.backend), notificationsEnabled: false);
+      await second.init();
+      await state.saveAccount(const Account(name: 'حساب گوشی اول', type: 'cash'));
+      await second.saveAccount(const Account(name: 'حساب گوشی دوم', type: 'cash'));
+      expect(env.backend.conflictCount, 1);
+      await state.refreshFromServer();
+      expect(state.accounts.any((a) => a.name == 'حساب گوشی اول'), isTrue);
+      expect(state.accounts.any((a) => a.name == 'حساب گوشی دوم'), isTrue);
+    });
   });
 
   group('اهداف پس‌انداز', () {

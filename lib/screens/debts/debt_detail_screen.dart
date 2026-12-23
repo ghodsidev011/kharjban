@@ -10,6 +10,7 @@ import '../../core/widgets/pickers.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import 'debt_editor_screen.dart';
+import 'debt_entry_sheet.dart';
 
 /// جزئیات بدهی/طلب، اقساط پرداخت‌شده و امکان ثبت قسط جدید.
 class DebtDetailScreen extends StatelessWidget {
@@ -29,25 +30,33 @@ class DebtDetailScreen extends StatelessWidget {
   }
 
   Future<void> _delete(BuildContext context, Debt debt) async {
-    final count = context.read<AppState>().paymentsForDebt(debt.id!).length;
+    final state = context.read<AppState>();
+    final count = state.paymentsForDebt(debt.id!).length;
+    final entries = state.entriesForDebt(debt.id!).length;
+    final extra = [
+      if (entries > 0) '${Fa.digits(entries)} ثبت مبلغ',
+      if (count > 0) '${Fa.digits(count)} قسط',
+    ];
     final ok = await showConfirmDialog(
       context,
       title: 'حذف ${debt.typeLabel}؟',
-      message: count == 0
+      message: extra.isEmpty
           ? '«${debt.title}» حذف می‌شود. این کار قابل بازگشت نیست.'
-          : '«${debt.title}» و ${Fa.digits(count)} قسط ثبت‌شدهٔ آن حذف می‌شوند. تراکنش‌های مرتبط با این اقساط هم حذف خواهند شد.',
+          : '«${debt.title}» و ${extra.join(' و ')} ثبت‌شدهٔ آن حذف می‌شوند. تراکنش‌های مرتبط با اقساط هم حذف خواهند شد.',
       confirmLabel: 'حذف کن',
       destructive: true,
       icon: Icons.delete_outline_rounded,
     );
     if (!ok || !context.mounted) return;
     try {
-      await context.read<AppState>().deleteDebt(debt.id!);
+      await state.deleteDebt(debt.id!);
       if (!context.mounted) return;
       Navigator.pop(context);
       showAppSnack(context, '${debt.typeLabel} حذف شد.');
-    } catch (_) {
-      if (context.mounted) showAppSnack(context, 'حذف ممکن نشد.', error: true);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 
@@ -64,8 +73,55 @@ class DebtDetailScreen extends StatelessWidget {
     try {
       await context.read<AppState>().deleteDebtPayment(payment.id!);
       if (context.mounted) showAppSnack(context, 'قسط حذف شد.');
-    } catch (_) {
-      if (context.mounted) showAppSnack(context, 'حذف قسط ممکن نشد.', error: true);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
+    }
+  }
+
+  Future<void> _addEntry(BuildContext context, Debt debt) async {
+    final state = context.read<AppState>();
+    final saved = await showDebtEntrySheet(
+      context,
+      debt: debt,
+      onSave: (entry) => state.saveDebtEntry(entry),
+    );
+    if (saved == true && context.mounted) {
+      showAppSnack(context, 'ثبت مبلغ اضافه شد.');
+    }
+  }
+
+  Future<void> _editEntry(BuildContext context, Debt debt, DebtEntry entry) async {
+    final state = context.read<AppState>();
+    final saved = await showDebtEntrySheet(
+      context,
+      debt: debt,
+      existing: entry,
+      onSave: (updated) => state.saveDebtEntry(updated),
+    );
+    if (saved == true && context.mounted) {
+      showAppSnack(context, 'ثبت مبلغ ویرایش شد.');
+    }
+  }
+
+  Future<void> _deleteEntry(BuildContext context, DebtEntry entry) async {
+    final ok = await showConfirmDialog(
+      context,
+      title: 'حذف این ثبت؟',
+      message: 'ثبت ${Fa.toman(entry.amount)} در تاریخ ${faDate(entry.date, year: false)} حذف می‌شود و مبلغ کل کم می‌شود.',
+      confirmLabel: 'حذف کن',
+      destructive: true,
+      icon: Icons.delete_outline_rounded,
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      await context.read<AppState>().deleteDebtEntry(entry.id!);
+      if (context.mounted) showAppSnack(context, 'ثبت مبلغ حذف شد.');
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 
@@ -86,9 +142,11 @@ class DebtDetailScreen extends StatelessWidget {
 
     final color = debt.isReceivable ? AppColors.income : AppColors.expense;
     final paid = state.debtPaid(debt.id!);
+    final total = state.debtTotal(debt);
     final remaining = state.debtRemaining(debt);
     final ratio = state.debtProgress(debt);
     final payments = state.paymentsForDebt(debt.id!);
+    final entries = state.entriesForDebt(debt.id!);
     final settled = remaining <= 0;
     final overdue = !settled && dateOnly(debt.dueDate).isBefore(dateOnly(DateTime.now()));
 
@@ -229,7 +287,7 @@ class DebtDetailScreen extends StatelessWidget {
                   Row(
                     children: [
                       Text(
-                        'پرداخت‌شده: ${Fa.number(paid)} از ${Fa.number(debt.totalAmount)} تومان',
+                        'پرداخت‌شده: ${Fa.number(paid)} از ${Fa.number(total)} تومان',
                         style: context.texts.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.86), fontSize: 11.5),
                       ),
                       const Spacer(),
@@ -279,6 +337,91 @@ class DebtDetailScreen extends StatelessWidget {
                       Divider(height: 1, color: context.softBorder.withValues(alpha: 0.5)),
                       InfoRow(icon: Icons.notes_rounded, label: 'توضیح', value: debt.note!.trim()),
                     ],
+                  ],
+                ),
+              ),
+            ),
+            const SectionHeader(title: 'ثبت‌های مبلغ', icon: Icons.playlist_add_check_rounded),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (entries.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          debt.totalAmount > 0
+                              ? 'مبلغ فعلی «${Fa.toman(debt.totalAmount)}» به‌صورت یک‌جا ثبت شده است. می‌توانید مبلغ‌های بعدی را خرده‌خرده با تاریخ اضافه کنید.'
+                              : 'هنوز ثبتی ثبت نشده است. هر مبلغی را که در یک تاریخ به این ${debt.typeLabel} اضافه شد اینجا ثبت کنید.',
+                          style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.6),
+                        ),
+                      )
+                    else
+                      for (var i = 0; i < entries.length; i++) ...[
+                        if (i > 0) Divider(height: 1, indent: 46, color: context.softBorder.withValues(alpha: 0.5)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: color.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: Icon(Icons.event_note_rounded, color: color, size: 19),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      faDate(entries[i].date, weekday: true),
+                                      style: context.texts.titleSmall?.copyWith(fontSize: 13),
+                                    ),
+                                    if (entries[i].note != null && entries[i].note!.trim().isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        entries[i].note!.trim(),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${debt.isReceivable ? '+' : '−'} ${Fa.number(entries[i].amount)}',
+                                style: context.texts.titleSmall?.copyWith(color: color, fontWeight: FontWeight.w700, fontSize: 13.5),
+                              ),
+                              IconButton(
+                                tooltip: 'ویرایش ثبت',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _editEntry(context, debt, entries[i]),
+                                icon: Icon(Icons.edit_outlined, size: 18, color: context.secondaryText),
+                              ),
+                              IconButton(
+                                tooltip: 'حذف ثبت',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _deleteEntry(context, entries[i]),
+                                icon: Icon(Icons.delete_outline_rounded, size: 19, color: context.secondaryText),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      onPressed: () => _addEntry(context, debt),
+                      icon: const Icon(Icons.add_rounded, size: 19),
+                      label: const Text('افزودن ثبت مبلغ'),
+                    ),
                   ],
                 ),
               ),
@@ -498,7 +641,7 @@ class _PaymentSheetState extends State<_PaymentSheet> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = err is AppException ? err.message : 'ثبت قسط ممکن نشد.';
+        _error = err is AppException ? 'ذخیره نشد: ${err.message}' : 'ذخیره نشد. دوباره تلاش کنید.';
       });
     }
   }

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jalali.dart';
 import '../../core/utils/persian.dart';
+import '../../core/utils/validators.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
@@ -41,8 +42,10 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
       final count = await state.copyBudgets(prev.year, prev.month, _jy, _jm);
       if (!mounted) return;
       showAppSnack(context, count == 0 ? 'بودجه‌ای برای کپی پیدا نشد.' : '${Fa.digits(count)} بودجه از ماه قبل کپی شد.');
-    } catch (_) {
-      if (mounted) showAppSnack(context, 'کپی بودجه ممکن نشد.', error: true);
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 

@@ -106,7 +106,7 @@ class _GoalEditorScreenState extends State<GoalEditorScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = err is AppException ? err.message : 'ذخیرهٔ هدف ممکن نشد.';
+        _error = err is AppException ? 'ذخیره نشد: ${err.message}' : 'ذخیره نشد. دوباره تلاش کنید.';
       });
     }
   }

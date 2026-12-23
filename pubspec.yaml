@@ -1,7 +1,7 @@
 name: kharjban
 description: "خرج‌بان — مدیریت مالی شخصی آنلاین، فارسی و راست‌به‌چپ"
 publish_to: 'none'
-version: 2.1.3+6
+version: 2.1.4+7
 
 environment:
   sdk: ^3.14.3

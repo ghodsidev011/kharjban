@@ -11,6 +11,8 @@ Future<void> main() async {
   final api = ApiClient();
   final repository = FinanceRepository(api);
   final state = AppState(repository: repository);
-  await state.init();
+  // اول صفحهٔ برنامه (اسپلش) نشان داده می‌شود و بعد داده‌ها از سرور بارگذاری می‌شوند؛
+  // اینطور برنامه هنگام اتصال کند شبکه قفل و سفید نمی‌ماند.
   runApp(ChangeNotifierProvider<AppState>.value(value: state, child: const KharjbanApp()));
+  await state.init();
 }

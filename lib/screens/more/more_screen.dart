@@ -193,7 +193,7 @@ class MoreScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'نسخهٔ ۲٫۱٫۳',
+                  'نسخهٔ ۲٫۱٫۴',
                   style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                 ),
                 const SizedBox(height: 3),

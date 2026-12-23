@@ -27,6 +27,9 @@ class MemoryBackend implements ApiBackend {
   String? lastOtpPhone;
   bool failPush = false;
   int pushCount = 0;
+  int _version = 0;
+  String? _updatedAt;
+  int conflictCount = 0;
   final List<Map<String, dynamic>> _backups = [];
 
   Map<String, dynamic> _clone(Map<String, dynamic> m) =>
@@ -80,13 +83,17 @@ class MemoryBackend implements ApiBackend {
 
   @override
   Future<Map<String, dynamic>> fetchData() async {
-    return _clone(_data);
+    return {..._clone(_data), 'updated_at': _updatedAt};
   }
 
   @override
-  Future<void> pushData(Map<String, dynamic> collections, Map<String, String> settings) async {
+  Future<String?> pushData(Map<String, dynamic> collections, Map<String, String> settings, {String? baseUpdatedAt}) async {
     if (failPush) {
       throw const ApiException('ارتباط با سرور برقرار نشد.');
+    }
+    if (baseUpdatedAt != _updatedAt) {
+      conflictCount++;
+      throw const ApiException('داده‌ها روی دستگاه دیگری تغییر کرده‌اند. صفحه تازه شد؛ دوباره تلاش کنید.', status: 409);
     }
     pushCount++;
     _data = {
@@ -94,6 +101,9 @@ class MemoryBackend implements ApiBackend {
       'settings': settings,
     };
     _data = _clone(_data);
+    _version++;
+    _updatedAt = '2026-12-23T00:00:00.${_version.toString().padLeft(3, '0')}Z';
+    return _updatedAt;
   }
 
   @override

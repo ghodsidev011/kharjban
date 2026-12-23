@@ -93,7 +93,7 @@ class _CategoryEditorScreenState extends State<CategoryEditorScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = err is AppException ? err.message : 'ذخیرهٔ دسته ممکن نشد.';
+        _error = err is AppException ? 'ذخیره نشد: ${err.message}' : 'ذخیره نشد. دوباره تلاش کنید.';
       });
     }
   }
@@ -116,7 +116,7 @@ class _CategoryEditorScreenState extends State<CategoryEditorScreen> {
       Navigator.pop(context, 'deleted');
       showAppSnack(context, 'دسته حذف شد.');
     } catch (err) {
-      final message = err is AppException ? err.message : 'حذف دسته ممکن نشد.';
+      final message = err is AppException ? 'حذف نشد: ${err.message}' : 'حذف نشد. دوباره تلاش کنید.';
       setState(() => _error = message);
       if (mounted) showAppSnack(context, message, error: true);
     }

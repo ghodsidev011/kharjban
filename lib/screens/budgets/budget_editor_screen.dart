@@ -100,7 +100,7 @@ class _BudgetEditorScreenState extends State<BudgetEditorScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = err is AppException ? err.message : 'ذخیرهٔ بودجه ممکن نشد.';
+        _error = err is AppException ? 'ذخیره نشد: ${err.message}' : 'ذخیره نشد. دوباره تلاش کنید.';
       });
     }
   }
@@ -122,8 +122,10 @@ class _BudgetEditorScreenState extends State<BudgetEditorScreen> {
       if (!mounted) return;
       Navigator.pop(context, 'deleted');
       showAppSnack(context, 'بودجه حذف شد.');
-    } catch (_) {
-      if (mounted) showAppSnack(context, 'حذف بودجه ممکن نشد.', error: true);
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 

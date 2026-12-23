@@ -478,6 +478,61 @@ class DebtPayment {
       };
 }
 
+/// یک ثبت مبلغ خرده‌خرده برای بدهی/طلب (مثلاً «در تاریخ فلان ۵۰۰ هزار تومان»).
+/// مبلغ کل هر بدهی/طلب برابر است با مبلغ پایه (totalAmount) به‌اضافهٔ جمع این ثبت‌ها.
+class DebtEntry {
+  const DebtEntry({
+    this.id,
+    required this.debtId,
+    required this.amount,
+    required this.date,
+    this.note,
+    this.createdAt,
+  });
+
+  final int? id;
+  final int debtId;
+  final int amount;
+  final DateTime date;
+  final String? note;
+  final DateTime? createdAt;
+
+  factory DebtEntry.fromMap(Map<String, Object?> m) => DebtEntry(
+        id: _intOrNull(m['id']),
+        debtId: _int(m['debt_id']),
+        amount: _int(m['amount']),
+        date: dateFromIso(_strOrNull(m['date'])),
+        note: _strOrNull(m['note']),
+        createdAt: DateTime.tryParse(_str(m['created_at'])),
+      );
+
+  Map<String, Object?> toMap({bool includeId = true}) => {
+        if (includeId && id != null) 'id': id,
+        'debt_id': debtId,
+        'amount': amount,
+        'date': isoFromDate(date),
+        'note': _nullIfEmpty(note),
+        'created_at': (createdAt ?? DateTime.now()).toIso8601String(),
+      };
+
+  DebtEntry copyWith({
+    int? id,
+    int? debtId,
+    int? amount,
+    DateTime? date,
+    String? note,
+    bool clearNote = false,
+  }) =>
+      DebtEntry(
+        id: id ?? this.id,
+        debtId: debtId ?? this.debtId,
+        amount: amount ?? this.amount,
+        date: date ?? this.date,
+        note: clearNote ? null : (note ?? this.note),
+        createdAt: createdAt,
+      );
+}
+
 class Goal {
   const Goal({
     this.id,

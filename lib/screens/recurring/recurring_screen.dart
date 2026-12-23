@@ -55,8 +55,10 @@ class RecurringScreen extends StatelessWidget {
     try {
       await state.skipRecurring(r);
       if (context.mounted) showAppSnack(context, 'این سررسید رد شد و سررسید بعدی تنظیم گردید.');
-    } catch (_) {
-      if (context.mounted) showAppSnack(context, 'عملیات ممکن نشد.', error: true);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 
@@ -66,8 +68,10 @@ class RecurringScreen extends StatelessWidget {
       if (context.mounted) {
         showAppSnack(context, value ? 'یادآور و ثبت این مورد فعال شد.' : 'این مورد موقتاً غیرفعال شد.');
       }
-    } catch (_) {
-      if (context.mounted) showAppSnack(context, 'تغییر وضعیت ممکن نشد.', error: true);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'ذخیره نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
     }
   }
 

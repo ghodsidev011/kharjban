@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jalali.dart';
 import '../../core/utils/persian.dart';
+import '../../core/utils/validators.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/pickers.dart';
 import '../../data/models.dart';
@@ -207,7 +208,7 @@ class _TransactionEditorScreenState extends State<TransactionEditorScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = err is Exception ? err.toString().replaceFirst('Exception: ', '') : 'ذخیرهٔ تراکنش ممکن نشد.';
+        _error = err is AppException ? 'ذخیره نشد: ${err.message}' : 'ذخیره نشد. دوباره تلاش کنید.';
       });
     }
   }

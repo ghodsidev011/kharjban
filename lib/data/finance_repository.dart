@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import '../core/utils/jalali.dart';
@@ -14,6 +15,7 @@ class AppData {
     required this.budgets,
     required this.debts,
     required this.debtPayments,
+    required this.debtEntries,
     required this.goals,
     required this.contributions,
     required this.recurring,
@@ -26,6 +28,7 @@ class AppData {
   final List<Budget> budgets;
   final List<Debt> debts;
   final List<DebtPayment> debtPayments;
+  final List<DebtEntry> debtEntries;
   final List<Goal> goals;
   final List<GoalContribution> contributions;
   final List<Recurring> recurring;
@@ -51,6 +54,20 @@ class FinanceRepository {
     'budgets',
     'debts',
     'debt_payments',
+    'debt_entries',
+    'goals',
+    'goal_contributions',
+    'recurring',
+  ];
+
+  /// جدول‌هایی که فایل‌های پشتیبان قدیمی همیشه دارند.
+  static const List<String> legacyTables = [
+    'accounts',
+    'categories',
+    'transactions',
+    'budgets',
+    'debts',
+    'debt_payments',
     'goals',
     'goal_contributions',
     'recurring',
@@ -69,10 +86,25 @@ class FinanceRepository {
   bool _loaded = false;
   bool _syncing = false;
   String? _lastSyncError;
+  String? _remoteUpdatedAt;
+  Future<void> _queue = Future<void>.value();
 
   bool get syncing => _syncing;
   String? get lastSyncError => _lastSyncError;
   bool get loaded => _loaded;
+
+  /// تغییرها پشت سر هم انجام می‌شوند تا دو ذخیرهٔ هم‌زمان دادهٔ هم را پاک نکنند.
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _queue = _queue.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   static Map<String, List<Map<String, dynamic>>> _emptyTables() =>
       {for (final t in dataTables) t: <Map<String, dynamic>>[]};
@@ -86,12 +118,12 @@ class FinanceRepository {
     _settings = {};
     _loaded = false;
     _lastSyncError = null;
+    _remoteUpdatedAt = null;
   }
 
   Future<AppData> loadAll() async {
     if (!_loaded) {
-      final remote = await _call(() => backend.fetchData());
-      _applyRemote(remote);
+      await _fetchInto();
       _loaded = true;
       final isEmpty = dataTables.every((t) => _tables[t]!.isEmpty);
       if (isEmpty) {
@@ -103,10 +135,14 @@ class FinanceRepository {
   }
 
   /// گرفتن دوبارهٔ داده‌ها از سرور (برای همگام‌سازی بین گوشی‌ها).
-  Future<void> refresh() async {
+  Future<void> refresh() => _serialized(() async {
+        await _fetchInto();
+        _loaded = true;
+      });
+
+  Future<void> _fetchInto() async {
     final remote = await _call(() => backend.fetchData());
     _applyRemote(remote);
-    _loaded = true;
   }
 
   void _applyRemote(Map<String, dynamic> remote) {
@@ -118,6 +154,8 @@ class FinanceRepository {
     }
     final s = remote['settings'];
     _settings = s is Map ? {for (final e in s.entries) e.key.toString(): e.value.toString()} : {};
+    final updated = remote['updated_at'];
+    _remoteUpdatedAt = updated is String && updated.isNotEmpty ? updated : null;
   }
 
   void _seedDefaults() {
@@ -189,6 +227,10 @@ class FinanceRepository {
         final c = (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString());
         return c != 0 ? c : -byId(a, b);
       }).map(DebtPayment.fromMap).toList(),
+      debtEntries: sorted('debt_entries', (a, b) {
+        final c = (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString());
+        return c != 0 ? c : -byId(a, b);
+      }).map(DebtEntry.fromMap).toList(),
       goals: sorted('goals', (a, b) {
         final c = ((a['archived'] as num?) ?? 0).compareTo((b['archived'] as num?) ?? 0);
         return c != 0 ? c : -byId(a, b);
@@ -222,37 +264,69 @@ class FinanceRepository {
   Future<void> _push() async {
     _syncing = true;
     try {
-      await backend.pushData(
+      final updatedAt = await backend.pushData(
         {for (final t in dataTables) t: _tables[t]!},
         Map<String, String>.from(_settings),
+        baseUpdatedAt: _remoteUpdatedAt,
       );
+      _remoteUpdatedAt = updatedAt;
       _lastSyncError = null;
     } on ApiException catch (e) {
       _lastSyncError = e.message;
+      if (e.status == 409) rethrow;
       throw AppException(e.message);
     } finally {
       _syncing = false;
     }
   }
 
+  Map<String, List<Map<String, dynamic>>> _copyTables(Map<String, List<Map<String, dynamic>>> source) => {
+        for (final t in dataTables) t: [for (final r in source[t]!) Map<String, dynamic>.from(r)],
+      };
+
   /// تغییر را روی یک نسخهٔ موقت انجام می‌دهد، به سرور می‌فرستد و در صورت موفقیت جایگزین می‌کند.
-  Future<T> _transact<T>(T Function() action) async {
-    final oldTables = _tables;
-    final oldSettings = _settings;
-    _tables = {
-      for (final t in dataTables) t: [for (final r in oldTables[t]!) Map<String, dynamic>.from(r)],
-    };
-    _settings = Map<String, String>.from(oldSettings);
-    try {
-      final result = action();
-      await _push();
-      return result;
-    } catch (_) {
-      _tables = oldTables;
-      _settings = oldSettings;
-      rethrow;
-    }
-  }
+  ///
+  /// اگر سرور تشخیص دهد دستگاه دیگری داده را عوض کرده (کد ۴۰۹)، دادهٔ تازه گرفته می‌شود
+  /// و همان تغییر دوباره روی دادهٔ تازه اعمال و فرستاده می‌شود تا تغییری از بین نرود.
+  Future<T> _transact<T>(T Function() action) => _serialized(() async {
+        final oldTables = _tables;
+        final oldSettings = _settings;
+
+        Future<T> applyOnBase(Map<String, List<Map<String, dynamic>>> baseTables, Map<String, String> baseSettings) async {
+          _tables = _copyTables(baseTables);
+          _settings = Map<String, String>.from(baseSettings);
+          final result = action();
+          await _push();
+          return result;
+        }
+
+        try {
+          return await applyOnBase(oldTables, oldSettings);
+        } on ApiException catch (e) {
+          if (e.status != 409) {
+            _tables = oldTables;
+            _settings = oldSettings;
+            throw AppException(e.message);
+          }
+        } catch (_) {
+          _tables = oldTables;
+          _settings = oldSettings;
+          rethrow;
+        }
+
+        // تعارض با دستگاه دیگر: دادهٔ تازه را می‌گیریم و تغییر را دوباره اعمال می‌کنیم.
+        try {
+          await _fetchInto();
+          final freshTables = _tables;
+          final freshSettings = _settings;
+          return await applyOnBase(freshTables, freshSettings);
+        } catch (err) {
+          _tables = oldTables;
+          _settings = oldSettings;
+          if (err is ApiException) throw AppException(err.message);
+          rethrow;
+        }
+      });
 
   int _nextId(String table) {
     var max = 0;
@@ -290,12 +364,17 @@ class FinanceRepository {
   // تنظیمات
   // -------------------------------------------------------------------------
 
-  Future<void> setSetting(String key, String? value) async {
+  Future<void> setSetting(String key, String? value) => setSettings({key: value});
+
+  /// چند تنظیم را با یک درخواست و به‌صورت یکجا ذخیره می‌کند (مثلاً همهٔ تنظیمات قفل).
+  Future<void> setSettings(Map<String, String?> changes) async {
     await _transact(() {
-      if (value == null) {
-        _settings.remove(key);
-      } else {
-        _settings[key] = value;
+      for (final e in changes.entries) {
+        if (e.value == null) {
+          _settings.remove(e.key);
+        } else {
+          _settings[e.key] = e.value!;
+        }
       }
     });
   }
@@ -478,17 +557,66 @@ class FinanceRepository {
   Future<int> saveDebt(Debt debt) async {
     if (debt.title.trim().isEmpty) throw const AppException('عنوان بدهی یا طلب را وارد کنید.');
     if (debt.totalAmount <= 0) throw const AppException('مبلغ کل باید بیشتر از صفر باشد.');
+    return _saveDebtRow(debt);
+  }
+
+  int _saveDebtRow(Debt debt) {
+    final map = debt.toMap(includeId: false);
+    if (debt.id == null) {
+      final id = _nextId('debts');
+      _insert('debts', map..['id'] = id);
+      return id;
+    }
+    _update('debts', debt.id!, map);
+    return debt.id!;
+  }
+
+  /// ذخیرهٔ بدهی/طلب به‌همراه ثبت‌های مبلغ خرده‌خرده، همه در یک درخواست.
+  /// مبلغ پایه می‌تواند صفر باشد اگر حداقل یک ثبت تاریخ‌دار وجود داشته باشد.
+  Future<int> saveDebtWithEntries(Debt debt, List<DebtEntry> entries) async {
+    if (debt.title.trim().isEmpty) throw const AppException('عنوان بدهی یا طلب را وارد کنید.');
+    if (debt.totalAmount < 0) throw const AppException('مبلغ نمی‌تواند منفی باشد.');
+    for (final e in entries) {
+      if (e.amount <= 0) throw const AppException('مبلغ هر ثبت باید بیشتر از صفر باشد.');
+    }
+    final existingEntries = debt.id == null
+        ? 0
+        : _tables['debt_entries']!.where((r) => (r['debt_id'] as num?)?.toInt() == debt.id).length;
+    if (debt.totalAmount == 0 && existingEntries == 0 && entries.isEmpty) {
+      throw const AppException('مبلغ کل یا حداقل یک ثبت با تاریخ و مبلغ وارد کنید.');
+    }
     return _transact(() {
-      final map = debt.toMap(includeId: false);
-      if (debt.id == null) {
-        final id = _nextId('debts');
-        _insert('debts', map..['id'] = id);
-        return id;
+      final debtId = _saveDebtRow(debt);
+      for (final e in entries) {
+        final map = e.toMap(includeId: false);
+        map['debt_id'] = debtId;
+        final id = _nextId('debt_entries');
+        _insert('debt_entries', map..['id'] = id);
       }
-      _update('debts', debt.id!, map);
-      return debt.id!;
+      return debtId;
     });
   }
+
+  /// ثبت یک مبلغ خرده‌خردهٔ جدید برای بدهی/طلب یا ویرایش ثبت موجود.
+  Future<int> saveDebtEntry(DebtEntry entry) async {
+    if (entry.amount <= 0) throw const AppException('مبلغ ثبت باید بیشتر از صفر باشد.');
+    if (_row('debts', entry.debtId) == null) throw const AppException('بدهی/طلب پیدا نشد.');
+    if (entry.id != null && _row('debt_entries', entry.id!) == null) {
+      throw const AppException('این ثبت پیدا نشد.');
+    }
+    return _transact(() {
+      final map = entry.toMap(includeId: false);
+      if (entry.id == null) {
+        final id = _nextId('debt_entries');
+        _insert('debt_entries', map..['id'] = id);
+        return id;
+      }
+      _update('debt_entries', entry.id!, map);
+      return entry.id!;
+    });
+  }
+
+  Future<void> deleteDebtEntry(int id) => _transact(() => _delete('debt_entries', id));
 
   Future<void> deleteDebt(int id) async {
     await _transact(() {
@@ -500,6 +628,7 @@ class FinanceRepository {
         (t) => t['ref_type'] == 'debt_payment' && paymentIds.contains((t['ref_id'] as num?)?.toInt()),
       );
       _tables['debt_payments']!.removeWhere((r) => (r['debt_id'] as num?)?.toInt() == id);
+      _tables['debt_entries']!.removeWhere((r) => (r['debt_id'] as num?)?.toInt() == id);
       _delete('debts', id);
     });
   }
@@ -696,6 +825,7 @@ class FinanceRepository {
     'budgets': {'id', 'category_id', 'amount', 'jy', 'jm'},
     'debts': {'id', 'title', 'type', 'counterparty', 'total_amount', 'installment_count', 'due_date', 'account_id', 'note', 'archived', 'created_at'},
     'debt_payments': {'id', 'debt_id', 'amount', 'date', 'account_id', 'note', 'created_at'},
+    'debt_entries': {'id', 'debt_id', 'amount', 'date', 'note', 'created_at'},
     'goals': {'id', 'title', 'target_amount', 'target_date', 'color', 'icon', 'note', 'archived', 'created_at'},
     'goal_contributions': {'id', 'goal_id', 'amount', 'date', 'account_id', 'note', 'created_at'},
     'recurring': {'id', 'title', 'type', 'amount', 'account_id', 'category_id', 'day_of_month', 'next_due_date', 'reminder_enabled', 'reminder_days_before', 'reminder_hour', 'active', 'note', 'created_at'},
@@ -710,8 +840,13 @@ class FinanceRepository {
     if (version is! int || version > schemaVersion) {
       throw const AppException('نسخهٔ این پشتیبان با برنامه سازگار نیست.');
     }
-    for (final table in dataTables) {
+    for (final table in legacyTables) {
       if (data[table] is! List) {
+        throw const AppException('ساختار فایل پشتیبان ناقص است.');
+      }
+    }
+    for (final table in dataTables) {
+      if (data.containsKey(table) && data[table] is! List) {
         throw const AppException('ساختار فایل پشتیبان ناقص است.');
       }
     }
@@ -735,7 +870,7 @@ class FinanceRepository {
     final imported = Map<String, dynamic>.from(data);
     await _transact(() {
       for (final table in dataTables) {
-        final rows = (imported[table] as List).whereType<Map>().map((e) => _cleanRow(e, _allowedColumns[table]!)).toList();
+        final rows = ((imported[table] as List?) ?? const []).whereType<Map>().map((e) => _cleanRow(e, _allowedColumns[table]!)).toList();
         if (table == 'categories') {
           // ریشه‌ها اول می‌آیند تا ترتیب درختی حفظ شود.
           rows.sort((a, b) {

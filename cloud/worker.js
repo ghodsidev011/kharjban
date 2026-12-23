@@ -8,6 +8,20 @@ const COLLECTIONS = [
   'budgets',
   'debts',
   'debt_payments',
+  'debt_entries',
+  'goals',
+  'goal_contributions',
+  'recurring',
+];
+
+// Collections that older backups always contain. Newer collections are optional in old backups.
+const LEGACY_COLLECTIONS = [
+  'accounts',
+  'categories',
+  'transactions',
+  'budgets',
+  'debts',
+  'debt_payments',
   'goals',
   'goal_contributions',
   'recurring',
@@ -427,7 +441,15 @@ async function loadData(env, userId) {
   return data;
 }
 
-async function replaceData(env, userId, snapshot) {
+function nextUpdatedAt(previous) {
+  const now = Date.now();
+  const prev = previous ? Date.parse(previous) : NaN;
+  const ms = Number.isFinite(prev) && now <= prev ? prev + 1 : now;
+  return new Date(ms).toISOString();
+}
+
+async function replaceData(env, userId, snapshot, previousUpdatedAt = null) {
+  const updatedAt = nextUpdatedAt(previousUpdatedAt);
   const stmts = [env.DB.prepare(`DELETE FROM user_data WHERE user_id = ?`).bind(userId)];
   for (const collection of COLLECTIONS) {
     const rows = snapshot[collection] || [];
@@ -449,10 +471,10 @@ async function replaceData(env, userId, snapshot) {
   }
   const settingsJson = JSON.stringify(snapshot.settings || {});
   stmts.push(env.DB.prepare(`INSERT OR REPLACE INTO user_data (user_id, collection, row_id, data) VALUES (?, 'settings', 0, ?)`).bind(userId, settingsJson));
-  for (let i = 0; i < stmts.length; i += 50) {
-    await env.DB.batch(stmts.slice(i, i + 50));
-  }
-  await env.DB.prepare(`UPDATE users SET data_updated_at = ? WHERE id = ?`).bind(nowIso(), userId).run();
+  stmts.push(env.DB.prepare(`UPDATE users SET data_updated_at = ? WHERE id = ?`).bind(updatedAt, userId));
+  // A single D1 batch runs as one SQL transaction: either every statement succeeds or nothing changes.
+  await env.DB.batch(stmts);
+  return updatedAt;
 }
 
 async function getData(request, env, user) {
@@ -471,8 +493,15 @@ async function putData(request, env, user) {
   }
   if (!body || typeof body !== 'object') throw new HttpError('داده‌های ارسالی معتبر نیستند.', 400);
   const snapshot = parseSnapshot(body.collections || body, body.settings);
-  await replaceData(env, user.id, snapshot);
-  const updatedAt = nowIso();
+  const current = user.data_updated_at || null;
+  // New clients send base_updated_at so a stale phone cannot overwrite newer changes from another device.
+  if (Object.prototype.hasOwnProperty.call(body, 'base_updated_at')) {
+    const base = typeof body.base_updated_at === 'string' && body.base_updated_at ? body.base_updated_at : null;
+    if (base !== current) {
+      throw new HttpError('داده‌ها روی دستگاه دیگری تغییر کرده‌اند. صفحه تازه شد؛ دوباره تلاش کنید.', 409, { current_updated_at: current });
+    }
+  }
+  const updatedAt = await replaceData(env, user.id, snapshot, current);
   return json({ ok: true, updated_at: updatedAt });
 }
 
@@ -494,6 +523,7 @@ function backupToJson(data) {
     budgets: data.budgets,
     debts: data.debts,
     debt_payments: data.debt_payments,
+    debt_entries: data.debt_entries || [],
     goals: data.goals,
     goal_contributions: data.goal_contributions,
     recurring: data.recurring,
@@ -509,8 +539,11 @@ function validateBackupObject(data) {
   if (!Number.isInteger(version) || version > BACKUP_SCHEMA_VERSION) {
     throw new HttpError('نسخهٔ این پشتیبان با سرور سازگار نیست.', 400);
   }
-  for (const c of COLLECTIONS) {
+  for (const c of LEGACY_COLLECTIONS) {
     if (!Array.isArray(data[c])) throw new HttpError('ساختار فایل پشتیبان ناقص است.', 400);
+  }
+  for (const c of COLLECTIONS) {
+    if (data[c] !== undefined && !Array.isArray(data[c])) throw new HttpError('ساختار فایل پشتیبان ناقص است.', 400);
   }
 }
 
@@ -562,14 +595,14 @@ async function restoreBackup(request, env, user, id) {
   if (!row) throw new HttpError('پشتیبان پیدا نشد.', 404);
   const backup = JSON.parse(row.data);
   validateBackupObject(backup);
-  await replaceData(env, user.id, parseSnapshot(backup, backup.settings));
+  await replaceData(env, user.id, parseSnapshot(backup, backup.settings), user.data_updated_at || null);
   return json({ ok: true, restored_from: row.id, transactions: backup.transactions.length });
 }
 
 async function restoreUploadedBackup(request, env, user) {
   const body = await readJson(request, MAX_SNAPSHOT_BYTES);
   validateBackupObject(body);
-  await replaceData(env, user.id, parseSnapshot(body, body.settings));
+  await replaceData(env, user.id, parseSnapshot(body, body.settings), user.data_updated_at || null);
   return json({ ok: true, transactions: body.transactions.length });
 }
 
