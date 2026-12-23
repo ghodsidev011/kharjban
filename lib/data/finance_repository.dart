@@ -17,6 +17,7 @@ class AppData {
     required this.debtPayments,
     required this.debtEntries,
     required this.goals,
+    required this.goalItems,
     required this.contributions,
     required this.recurring,
     required this.settings,
@@ -30,6 +31,7 @@ class AppData {
   final List<DebtPayment> debtPayments;
   final List<DebtEntry> debtEntries;
   final List<Goal> goals;
+  final List<GoalItem> goalItems;
   final List<GoalContribution> contributions;
   final List<Recurring> recurring;
   final Map<String, String> settings;
@@ -56,6 +58,7 @@ class FinanceRepository {
     'debt_payments',
     'debt_entries',
     'goals',
+    'goal_items',
     'goal_contributions',
     'recurring',
   ];
@@ -244,6 +247,7 @@ class FinanceRepository {
         final c = ((a['archived'] as num?) ?? 0).compareTo((b['archived'] as num?) ?? 0);
         return c != 0 ? c : -byId(a, b);
       }).map(Goal.fromMap).toList(),
+      goalItems: sorted('goal_items', byId).map(GoalItem.fromMap).toList(),
       contributions: sorted('goal_contributions', (a, b) {
         final c = (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString());
         return c != 0 ? c : -byId(a, b);
@@ -707,9 +711,74 @@ class FinanceRepository {
     });
   }
 
+  int _saveGoalRow(Goal goal) {
+    final map = goal.toMap(includeId: false);
+    if (goal.id == null) {
+      final id = _nextId('goals');
+      _insert('goals', map..['id'] = id);
+      return id;
+    }
+    _update('goals', goal.id!, map);
+    return goal.id!;
+  }
+
+  /// ذخیرهٔ هدف به‌همراه قلم‌های تازهٔ آن، همه در یک درخواست.
+  /// مبلغ پایه می‌تواند صفر باشد اگر حداقل یک قلم وجود داشته باشد.
+  Future<int> saveGoalWithItems(Goal goal, List<GoalItem> items) async {
+    if (goal.title.trim().isEmpty) throw const AppException('عنوان هدف را وارد کنید.');
+    if (goal.targetAmount < 0) throw const AppException('مبلغ هدف نمی‌تواند منفی باشد.');
+    for (final item in items) {
+      if (item.quantity <= 0) throw const AppException('مقدار هر قلم باید بیشتر از صفر باشد.');
+      if (item.kind != 'rial' && item.unitPrice != null && item.unitPrice! <= 0) {
+        throw const AppException('قیمت هر واحد باید بیشتر از صفر باشد.');
+      }
+    }
+    final existingItems = goal.id == null
+        ? 0
+        : _tables['goal_items']!.where((r) => (r['goal_id'] as num?)?.toInt() == goal.id).length;
+    if (goal.targetAmount == 0 && existingItems == 0 && items.isEmpty) {
+      throw const AppException('مبلغ هدف یا حداقل یک قلم (مثلاً ۱۰ گرم طلا یا ۱۰۰ دلار) وارد کنید.');
+    }
+    return _transact(() {
+      final goalId = _saveGoalRow(goal);
+      for (final item in items) {
+        final map = item.toMap(includeId: false);
+        map['goal_id'] = goalId;
+        final id = _nextId('goal_items');
+        _insert('goal_items', map..['id'] = id);
+      }
+      return goalId;
+    });
+  }
+
+  /// افزودن قلم جدید به هدف یا ویرایش قلم موجود.
+  Future<int> saveGoalItem(GoalItem item) async {
+    if (item.quantity <= 0) throw const AppException('مقدار قلم باید بیشتر از صفر باشد.');
+    if (item.kind != 'rial' && item.unitPrice != null && item.unitPrice! <= 0) {
+      throw const AppException('قیمت هر واحد باید بیشتر از صفر باشد.');
+    }
+    if (_row('goals', item.goalId) == null) throw const AppException('هدف پیدا نشد.');
+    if (item.id != null && _row('goal_items', item.id!) == null) {
+      throw const AppException('این قلم پیدا نشد.');
+    }
+    return _transact(() {
+      final map = item.toMap(includeId: false);
+      if (item.id == null) {
+        final id = _nextId('goal_items');
+        _insert('goal_items', map..['id'] = id);
+        return id;
+      }
+      _update('goal_items', item.id!, map);
+      return item.id!;
+    });
+  }
+
+  Future<void> deleteGoalItem(int id) => _transact(() => _delete('goal_items', id));
+
   Future<void> deleteGoal(int id) async {
     await _transact(() {
       _tables['goal_contributions']!.removeWhere((r) => (r['goal_id'] as num?)?.toInt() == id);
+      _tables['goal_items']!.removeWhere((r) => (r['goal_id'] as num?)?.toInt() == id);
       _delete('goals', id);
     });
   }
@@ -836,6 +905,7 @@ class FinanceRepository {
     'debt_payments': {'id', 'debt_id', 'amount', 'date', 'account_id', 'note', 'created_at'},
     'debt_entries': {'id', 'debt_id', 'amount', 'date', 'note', 'created_at'},
     'goals': {'id', 'title', 'target_amount', 'target_date', 'color', 'icon', 'note', 'archived', 'created_at'},
+    'goal_items': {'id', 'goal_id', 'kind', 'quantity', 'unit_price', 'created_at'},
     'goal_contributions': {'id', 'goal_id', 'amount', 'date', 'account_id', 'note', 'created_at'},
     'recurring': {'id', 'title', 'type', 'amount', 'account_id', 'category_id', 'day_of_month', 'next_due_date', 'reminder_enabled', 'reminder_days_before', 'reminder_hour', 'active', 'note', 'created_at'},
   };

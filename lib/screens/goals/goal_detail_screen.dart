@@ -11,6 +11,7 @@ import '../../core/widgets/pickers.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import 'goal_editor_screen.dart';
+import 'goal_item_sheet.dart';
 
 /// جزئیات هدف پس‌انداز، پیشرفت و تاریخچهٔ مبالغ کنارگذاشته‌شده.
 class GoalDetailScreen extends StatelessWidget {
@@ -30,23 +31,74 @@ class GoalDetailScreen extends StatelessWidget {
   }
 
   Future<void> _deleteGoal(BuildContext context, Goal goal) async {
-    final count = context.read<AppState>().contributionsForGoal(goal.id!).length;
+    final state = context.read<AppState>();
+    final count = state.contributionsForGoal(goal.id!).length;
+    final itemsCount = state.itemsForGoal(goal.id!).length;
+    final extra = [
+      if (itemsCount > 0) '${Fa.digits(itemsCount)} قلم',
+      if (count > 0) '${Fa.digits(count)} مبلغ پس‌انداز',
+    ];
     final ok = await showConfirmDialog(
       context,
       title: 'حذف هدف؟',
-      message: count == 0
+      message: extra.isEmpty
           ? 'هدف «${goal.title}» حذف می‌شود.'
-          : 'هدف «${goal.title}» و ${Fa.digits(count)} مبلغ پس‌انداز ثبت‌شده برای آن حذف می‌شوند. موجودی حساب‌ها تغییری نمی‌کند.',
+          : 'هدف «${goal.title}» و ${extra.join(' و ')} ثبت‌شده برای آن حذف می‌شوند. موجودی حساب‌ها تغییری نمی‌کند.',
       confirmLabel: 'حذف کن',
       destructive: true,
       icon: Icons.delete_outline_rounded,
     );
     if (!ok || !context.mounted) return;
     try {
-      await context.read<AppState>().deleteGoal(goal.id!);
+      await state.deleteGoal(goal.id!);
       if (!context.mounted) return;
       Navigator.pop(context);
       showAppSnack(context, 'هدف حذف شد.');
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
+      }
+    }
+  }
+
+  Future<void> _addItem(BuildContext context, Goal goal) async {
+    final state = context.read<AppState>();
+    final saved = await showGoalItemSheet(
+      context,
+      goal: goal,
+      onSave: (item) => state.saveGoalItem(item),
+    );
+    if (saved == true && context.mounted) {
+      showAppSnack(context, 'قلم به هدف اضافه شد.');
+    }
+  }
+
+  Future<void> _editItem(BuildContext context, Goal goal, GoalItem item) async {
+    final state = context.read<AppState>();
+    final saved = await showGoalItemSheet(
+      context,
+      goal: goal,
+      existing: item,
+      onSave: (updated) => state.saveGoalItem(updated),
+    );
+    if (saved == true && context.mounted) {
+      showAppSnack(context, 'قلم هدف ویرایش شد.');
+    }
+  }
+
+  Future<void> _deleteItem(BuildContext context, GoalItem item) async {
+    final ok = await showConfirmDialog(
+      context,
+      title: 'حذف این قلم؟',
+      message: 'قلم «${Fa.quantity(item.quantity)} ${item.unitLabel} ${item.kindLabel}» از هدف حذف می‌شود و از جمع مبلغ هدف کم می‌شود.',
+      confirmLabel: 'حذف کن',
+      destructive: true,
+      icon: Icons.delete_outline_rounded,
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      await context.read<AppState>().deleteGoalItem(item.id!);
+      if (context.mounted) showAppSnack(context, 'قلم از هدف حذف شد.');
     } catch (e) {
       if (context.mounted) {
         showAppSnack(context, 'حذف نشد: ${e is AppException ? e.message : 'دوباره تلاش کنید.'}', error: true);
@@ -91,8 +143,10 @@ class GoalDetailScreen extends StatelessWidget {
 
     final color = Color(goal.color);
     final saved = state.goalSaved(goal.id!);
+    final target = state.goalTarget(goal);
+    final items = state.itemsForGoal(goal.id!);
     final ratio = state.goalProgress(goal);
-    final remaining = goal.targetAmount - saved;
+    final remaining = target - saved;
     final completed = remaining <= 0;
     final contributions = state.contributionsForGoal(goal.id!);
     final targetDate = goal.targetDate;
@@ -200,7 +254,7 @@ class GoalDetailScreen extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(bottom: 4),
                           child: Text(
-                            'از ${Fa.number(goal.targetAmount)} تومان',
+                            'از ${Fa.number(target)} تومان',
                             style: context.texts.bodySmall?.copyWith(color: Colors.white.withValues(alpha: 0.84)),
                           ),
                         ),
@@ -245,7 +299,7 @@ class GoalDetailScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                 child: Column(
                   children: [
-                    InfoRow(icon: Icons.flag_outlined, label: 'مبلغ هدف', value: Fa.toman(goal.targetAmount)),
+                    InfoRow(icon: Icons.flag_outlined, label: 'مبلغ هدف', value: Fa.toman(target)),
                     Divider(height: 1, color: context.softBorder.withValues(alpha: 0.5)),
                     InfoRow(icon: Icons.savings_outlined, label: 'پس‌اندازشده', value: Fa.toman(saved), valueColor: color),
                     Divider(height: 1, color: context.softBorder.withValues(alpha: 0.5)),
@@ -292,6 +346,102 @@ class GoalDetailScreen extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+            const SectionHeader(title: 'اجزای هدف (اقلام)', icon: Icons.pie_chart_outline_rounded),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (items.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          goal.targetAmount > 0
+                              ? 'مبلغ فعلی «${Fa.toman(goal.targetAmount)}» به‌صورت یک‌جا ثبت شده است. می‌توانید قلم‌هایی مثل ۱۰ گرم طلا، ۱۰۰ دلار، لیر یا یورو هم به آن اضافه کنید.'
+                              : 'هنوز قلمی به این هدف اضافه نشده است. مثلاً می‌توانید ۱۰ گرم طلا یا ۱۰۰ دلار با قیمت هر واحد اضافه کنید.',
+                          style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.6),
+                        ),
+                      )
+                    else
+                      for (var i = 0; i < items.length; i++) ...[
+                        if (i > 0) Divider(height: 1, indent: 46, color: context.softBorder.withValues(alpha: 0.5)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: color.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(
+                                  items[i].kind == 'gold'
+                                      ? Icons.workspace_premium_outlined
+                                      : items[i].kind == 'rial'
+                                          ? Icons.payments_outlined
+                                          : Icons.currency_exchange_rounded,
+                                  color: color,
+                                  size: 19,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${Fa.quantity(items[i].quantity)} ${items[i].unitLabel} • ${items[i].kindLabel}',
+                                      style: context.texts.titleSmall?.copyWith(fontSize: 13),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      items[i].isRial
+                                          ? 'پول اصلی (بدون قیمت واحد)'
+                                          : (items[i].unitPrice == null
+                                              ? 'قیمت واحد ثبت نشده؛ فقط مقدار ذخیره شده است'
+                                              : 'قیمت هر ${items[i].unitLabel}: ${Fa.toman(items[i].unitPrice!)} → ${Fa.toman(items[i].valueToman)}'),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              if (!items[i].isRial)
+                                Text(
+                                  items[i].valueToman > 0 ? Fa.toman(items[i].valueToman) : '—',
+                                  style: context.texts.labelMedium?.copyWith(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+                                ),
+                              IconButton(
+                                tooltip: 'ویرایش قلم',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _editItem(context, goal, items[i]),
+                                icon: Icon(Icons.edit_outlined, size: 18, color: context.secondaryText),
+                              ),
+                              IconButton(
+                                tooltip: 'حذف قلم',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _deleteItem(context, items[i]),
+                                icon: Icon(Icons.delete_outline_rounded, size: 19, color: context.secondaryText),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      onPressed: () => _addItem(context, goal),
+                      icon: const Icon(Icons.add_rounded, size: 19),
+                      label: const Text('افزودن قلم (دلار، طلا، لیر، یورو، تومان)'),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SectionHeader(title: 'تاریخچهٔ پس‌انداز', icon: Icons.history_rounded),
@@ -479,7 +629,7 @@ class _ContributionSheetState extends State<_ContributionSheet> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final remaining = widget.goal.targetAmount - state.goalSaved(widget.goal.id!);
+    final remaining = state.goalTarget(widget.goal) - state.goalSaved(widget.goal.id!);
     return SafeArea(
       top: false,
       child: Padding(

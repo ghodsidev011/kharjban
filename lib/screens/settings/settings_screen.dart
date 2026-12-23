@@ -650,7 +650,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     leading: _tileIcon(context, Icons.account_balance_wallet_rounded, AppColors.brand),
                     title: Text('خرج‌بان', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                     subtitle: Text(
-                      'نسخهٔ ۲٫۱٫۴ • مدیریت مالی شخصی آنلاین',
+                      'نسخهٔ ۲٫۱٫۵ • مدیریت مالی شخصی آنلاین',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                     ),
                   ),

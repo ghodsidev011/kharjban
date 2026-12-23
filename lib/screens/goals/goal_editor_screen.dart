@@ -11,6 +11,7 @@ import '../../core/widgets/jalali_date_picker.dart';
 import '../../core/widgets/pickers.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
+import 'goal_item_sheet.dart';
 
 /// ساخت یا ویرایش هدف پس‌انداز.
 class GoalEditorScreen extends StatefulWidget {
@@ -33,6 +34,7 @@ class _GoalEditorScreenState extends State<GoalEditorScreen> {
   DateTime? _targetDate;
   bool _saving = false;
   String? _error;
+  final List<GoalItem> _newItems = [];
 
   bool get _isEditing => widget.existing != null;
 
@@ -71,26 +73,34 @@ class _GoalEditorScreenState extends State<GoalEditorScreen> {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
     final state = context.read<AppState>();
-    final target = Fa.parseAmount(_targetController.text);
+    final baseTarget = Fa.parseAmount(_targetController.text) ?? 0;
+    final e = widget.existing;
+    final existingItems = e == null ? const <GoalItem>[] : state.itemsForGoal(e.id!);
+    final existingTotal = existingItems.fold<int>(0, (sum, item) => sum + item.valueToman);
+    final newTotal = _newItems.fold<int>(0, (sum, item) => sum + item.valueToman);
+    final allTarget = baseTarget + existingTotal + newTotal;
+    String? error;
+    if (baseTarget < 0) {
+      error = 'مبلغ هدف را درست وارد کنید.';
+    } else if (baseTarget == 0 && existingItems.isEmpty && _newItems.isEmpty) {
+      error = 'مبلغ هدف یا حداقل یک قلم (مثلاً ۱۰ گرم طلا یا ۱۰۰ دلار) وارد کنید.';
+    } else if (e != null && allTarget < state.goalSaved(e.id!)) {
+      error = 'مبلغ هدف نمی‌تواند کمتر از مبلغ پس‌اندازشده (${Fa.toman(state.goalSaved(e.id!))}) باشد.';
+    }
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final e = widget.existing;
-      final saved = e == null ? 0 : state.goalSaved(e.id!);
-      if (e != null && target != null && target < saved) {
-        setState(() {
-          _saving = false;
-          _error = 'مبلغ هدف نمی‌تواند کمتر از مبلغ پس‌اندازشده (${Fa.toman(saved)}) باشد.';
-        });
-        return;
-      }
-      await state.saveGoal(
+      await state.saveGoalWithItems(
         Goal(
           id: e?.id,
           title: _titleController.text.trim(),
-          targetAmount: target!,
+          targetAmount: baseTarget,
           targetDate: _targetDate,
           color: _color,
           icon: _icon,
@@ -98,6 +108,7 @@ class _GoalEditorScreenState extends State<GoalEditorScreen> {
           archived: e?.archived ?? false,
           createdAt: e?.createdAt,
         ),
+        _newItems,
       );
       if (!mounted) return;
       showAppSnack(context, _isEditing ? 'هدف ویرایش شد.' : 'هدف پس‌انداز ساخته شد.');
@@ -111,10 +122,36 @@ class _GoalEditorScreenState extends State<GoalEditorScreen> {
     }
   }
 
+  Future<void> _addItem() async {
+    final existing = widget.existing;
+    final draft = Goal(
+      id: existing?.id ?? 0,
+      title: _titleController.text.trim().isEmpty ? 'هدف جدید' : _titleController.text.trim(),
+      targetAmount: 0,
+      color: _color,
+      icon: _icon,
+    );
+    final added = await showGoalItemSheet(
+      context,
+      goal: draft,
+      onSave: (item) async {
+        _newItems.add(item);
+      },
+    );
+    if (added == true && mounted) {
+      setState(() => _error = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
     final previewTitle = _titleController.text.trim().isEmpty ? 'عنوان هدف' : _titleController.text.trim();
-    final target = Fa.parseAmount(_targetController.text) ?? 0;
+    final baseTarget = Fa.parseAmount(_targetController.text) ?? 0;
+    final existingItems = _isEditing ? state.itemsForGoal(widget.existing!.id!) : const <GoalItem>[];
+    final existingTotal = existingItems.fold<int>(0, (sum, item) => sum + item.valueToman);
+    final newTotal = _newItems.fold<int>(0, (sum, item) => sum + item.valueToman);
+    final target = baseTarget + existingTotal + newTotal;
 
     return Scaffold(
       appBar: AppBar(
@@ -202,15 +239,20 @@ class _GoalEditorScreenState extends State<GoalEditorScreen> {
                         inputFormatters: const [AmountInputFormatter()],
                         onChanged: (_) => setState(() {}),
                         validator: (v) {
-                          final value = Fa.parseAmount(v ?? '');
-                          if (value == null || value <= 0) return 'مبلغ هدف را وارد کنید (بیشتر از صفر).';
+                          final text = (v ?? '').trim();
+                          if (text.isEmpty) return null;
+                          final value = Fa.parseAmount(text);
+                          if (value == null || value < 0) return 'مبلغ هدف را درست وارد کنید.';
                           return null;
                         },
-                        decoration: const InputDecoration(
-                          labelText: 'مبلغ هدف',
+                        decoration: InputDecoration(
+                          labelText: 'مبلغ هدف (مبلغ یک‌جا، اختیاری)',
                           hintText: '0',
                           suffixText: 'تومان',
-                          prefixIcon: Icon(Icons.savings_outlined),
+                          prefixIcon: const Icon(Icons.savings_outlined),
+                          helperText: _isEditing
+                              ? 'برای اضافه کردن دلار، طلا یا بقیهٔ قلم‌ها از بخش «اجزای هدف» پایین استفاده کنید.'
+                              : 'می‌توانید خالی بگذارید و به جای آن قلم‌هایی مثل ۱۰ گرم طلا یا ۱۰۰ دلار اضافه کنید.',
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -218,6 +260,119 @@ class _GoalEditorScreenState extends State<GoalEditorScreen> {
                         value: _targetDate,
                         onChanged: (v) => setState(() => _targetDate = v),
                       ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.pie_chart_outline_rounded, size: 19, color: Color(_color)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text('اجزای هدف (اختیاری)', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'می‌توانید هدف را از چند قلم بسازید: تومان (پول اصلی)، دلار، لیر، یورو یا طلا (گرم). قیمت هر واحد را خودتان می‌نویسید؛ قیمتی از اینترنت گرفته نمی‌شود و می‌تواند خالی بماند.',
+                        style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.6),
+                      ),
+                      if (existingItems.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'قلم‌های قبلی (${Fa.digits(existingItems.length)} قلم — از صفحهٔ جزئیات قابل ویرایش یا حذف‌اند)',
+                          style: context.texts.labelSmall?.copyWith(color: context.secondaryText),
+                        ),
+                        const SizedBox(height: 4),
+                        for (final item in existingItems)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${Fa.quantity(item.quantity)} ${item.unitLabel} ${item.kindLabel}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.texts.bodySmall?.copyWith(fontSize: 12),
+                                  ),
+                                ),
+                                Text(
+                                  item.valueToman > 0 ? Fa.toman(item.valueToman) : 'بدون قیمت',
+                                  style: context.texts.labelMedium?.copyWith(fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      if (_newItems.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'قلم‌های تازه (${Fa.digits(_newItems.length)} قلم)',
+                          style: context.texts.labelSmall?.copyWith(color: context.secondaryText),
+                        ),
+                        const SizedBox(height: 4),
+                        for (var i = 0; i < _newItems.length; i++)
+                          Container(
+                            margin: const EdgeInsets.only(top: 6),
+                            padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                            decoration: BoxDecoration(
+                              color: Color(_color).withValues(alpha: 0.07),
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${Fa.quantity(_newItems[i].quantity)} ${_newItems[i].unitLabel} • ${_newItems[i].kindLabel}',
+                                        style: context.texts.titleSmall?.copyWith(fontSize: 12.5),
+                                      ),
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        _newItems[i].isRial
+                                            ? Fa.toman(_newItems[i].valueToman)
+                                            : (_newItems[i].unitPrice == null
+                                                ? 'قیمت واحد ثبت نشده (فقط مقدار ذخیره می‌شود)'
+                                                : '${Fa.toman(_newItems[i].unitPrice!)} × ${Fa.quantity(_newItems[i].quantity)} = ${Fa.toman(_newItems[i].valueToman)}'),
+                                        style: context.texts.bodySmall?.copyWith(fontSize: 10.5, color: context.secondaryText),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'حذف قلم',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(() => _newItems.removeAt(i)),
+                                  icon: Icon(Icons.delete_outline_rounded, size: 19, color: context.secondaryText),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _saving ? null : _addItem,
+                        icon: const Icon(Icons.add_rounded, size: 19),
+                        label: const Text('افزودن قلم (دلار، طلا، لیر، یورو، تومان)'),
+                      ),
+                      if (target > 0) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'جمع کل هدف: ${Fa.toman(target)}',
+                          style: context.texts.labelMedium?.copyWith(color: Color(_color), fontWeight: FontWeight.w700),
+                        ),
+                      ],
                     ],
                   ),
                 ),

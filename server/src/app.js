@@ -14,6 +14,7 @@ const COLLECTIONS = [
   'debt_payments',
   'debt_entries',
   'goals',
+  'goal_items',
   'goal_contributions',
   'recurring',
 ];
@@ -568,6 +569,7 @@ function backupToJson(data) {
     debt_payments: data.debt_payments,
     debt_entries: data.debt_entries || [],
     goals: data.goals,
+    goal_items: data.goal_items || [],
     goal_contributions: data.goal_contributions,
     recurring: data.recurring,
     settings: data.settings,

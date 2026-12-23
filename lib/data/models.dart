@@ -11,6 +11,12 @@ int _int(dynamic v, [int fallback = 0]) {
   return int.tryParse(v.toString()) ?? fallback;
 }
 
+double _double(dynamic v, [double fallback = 0]) {
+  if (v == null) return fallback;
+  if (v is num) return v.toDouble();
+  return double.tryParse(v.toString()) ?? fallback;
+}
+
 int? _intOrNull(dynamic v) => v is num ? v.toInt() : (v == null ? null : int.tryParse(v.toString()));
 
 String _str(dynamic v, [String fallback = '']) => v?.toString() ?? fallback;
@@ -642,6 +648,126 @@ class GoalContribution {
         'note': _nullIfEmpty(note),
         'created_at': (createdAt ?? DateTime.now()).toIso8601String(),
       };
+}
+
+/// یک قلم از اجزای مبلغ هدف پس‌انداز: ریال/تومان، دلار، لیر، یورو یا طلا (گرم).
+/// [quantity] مقدار (تعداد یا گرم) و [unitPrice] قیمت هر واحد به تومان است؛ قیمت برای ریال لازم نیست
+/// و برای بقیه می‌تواند خالی باشد. ارزش هر قلم = مقدار × قیمت واحد (برای ریال: خود مقدار).
+class GoalItem {
+  const GoalItem({
+    this.id,
+    required this.goalId,
+    required this.kind,
+    required this.quantity,
+    this.unitPrice,
+    this.createdAt,
+  });
+
+  final int? id;
+  final int goalId;
+  final String kind;
+  final double quantity;
+  final int? unitPrice;
+  final DateTime? createdAt;
+
+  static const List<String> kinds = ['rial', 'usd', 'try', 'eur', 'gold'];
+
+  static String labelFor(String kind) {
+    switch (kind) {
+      case 'usd':
+        return 'دلار';
+      case 'try':
+        return 'لیر';
+      case 'eur':
+        return 'یورو';
+      case 'gold':
+        return 'طلا';
+      case 'rial':
+      default:
+        return 'تومان (ریال)';
+    }
+  }
+
+  /// واحد مقدار برای نمایش و ورود عدد.
+  static String unitFor(String kind) {
+    switch (kind) {
+      case 'usd':
+        return 'دلار';
+      case 'try':
+        return 'لیر';
+      case 'eur':
+        return 'یورو';
+      case 'gold':
+        return 'گرم';
+      case 'rial':
+      default:
+        return 'تومان';
+    }
+  }
+
+  static String priceLabelFor(String kind) {
+    switch (kind) {
+      case 'usd':
+        return 'قیمت هر دلار (تومان)';
+      case 'try':
+        return 'قیمت هر لیر (تومان)';
+      case 'eur':
+        return 'قیمت هر یورو (تومان)';
+      case 'gold':
+        return 'قیمت هر گرم طلا (تومان)';
+      case 'rial':
+      default:
+        return 'قیمت هر واحد (تومان)';
+    }
+  }
+
+  String get kindLabel => labelFor(kind);
+  String get unitLabel => unitFor(kind);
+  bool get isRial => kind == 'rial';
+
+  /// ارزش این قلم به تومان. برای ریال خود مقدار است؛ برای بقیه مقدار × قیمت واحد.
+  /// اگر قیمت واحد ثبت نشده باشد، ارزش آن صفر حساب می‌شود و فقط مقدارش نگه داشته می‌شود.
+  int get valueToman {
+    if (isRial) return quantity.round();
+    final price = unitPrice;
+    if (price == null || price <= 0) return 0;
+    return (quantity * price).round();
+  }
+
+  factory GoalItem.fromMap(Map<String, Object?> m) => GoalItem(
+        id: _intOrNull(m['id']),
+        goalId: _int(m['goal_id']),
+        kind: kinds.contains(_str(m['kind'], 'rial')) ? _str(m['kind'], 'rial') : 'rial',
+        quantity: _double(m['quantity']),
+        unitPrice: _intOrNull(m['unit_price']),
+        createdAt: DateTime.tryParse(_str(m['created_at'])),
+      );
+
+  Map<String, Object?> toMap({bool includeId = true}) => {
+        if (includeId && id != null) 'id': id,
+        'goal_id': goalId,
+        'kind': kinds.contains(kind) ? kind : 'rial',
+        'quantity': quantity,
+        'unit_price': isRial ? null : unitPrice,
+        'created_at': (createdAt ?? DateTime.now()).toIso8601String(),
+      };
+
+  GoalItem copyWith({
+    int? id,
+    int? goalId,
+    String? kind,
+    double? quantity,
+    int? unitPrice,
+    bool clearUnitPrice = false,
+  }) =>
+      GoalItem(
+        id: id ?? this.id,
+        goalId: goalId ?? this.goalId,
+        kind: kind ?? this.kind,
+        quantity: quantity ?? this.quantity,
+        unitPrice: clearUnitPrice ? null : (unitPrice ?? this.unitPrice),
+        createdAt: createdAt,
+      );
 }
 
 class Recurring {

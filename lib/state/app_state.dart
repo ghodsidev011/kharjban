@@ -31,6 +31,7 @@ class AppState extends ChangeNotifier {
   List<DebtPayment> _debtPayments = const [];
   List<DebtEntry> _debtEntries = const [];
   List<Goal> _goals = const [];
+  List<GoalItem> _goalItems = const [];
   List<GoalContribution> _contributions = const [];
   List<Recurring> _recurring = const [];
   Map<String, String> _settings = const {};
@@ -110,6 +111,7 @@ class AppState extends ChangeNotifier {
       debtPayments: [],
       debtEntries: [],
       goals: [],
+      goalItems: [],
       contributions: [],
       recurring: [],
       settings: {},
@@ -237,6 +239,7 @@ class AppState extends ChangeNotifier {
     _debtPayments = data.debtPayments;
     _debtEntries = data.debtEntries;
     _goals = data.goals;
+    _goalItems = data.goalItems;
     _contributions = data.contributions;
     _recurring = data.recurring;
     _settings = data.settings;
@@ -488,9 +491,24 @@ class AppState extends ChangeNotifier {
     return total;
   }
 
+  List<GoalItem> itemsForGoal(int goalId) =>
+      _goalItems.where((i) => i.goalId == goalId).toList();
+
+  int goalItemsTotal(int goalId) {
+    var total = 0;
+    for (final i in _goalItems) {
+      if (i.goalId == goalId) total += i.valueToman;
+    }
+    return total;
+  }
+
+  /// مبلغ کل هدف = مبلغ پایه (یا مبلغ ثبت‌شده در نسخه‌های قبلی) + ارزش همهٔ قلم‌ها.
+  int goalTarget(Goal goal) => goal.targetAmount + goalItemsTotal(goal.id ?? 0);
+
   double goalProgress(Goal goal) {
-    if (goal.targetAmount <= 0) return 0;
-    return (goalSaved(goal.id ?? 0) / goal.targetAmount).clamp(0.0, 1.0);
+    final target = goalTarget(goal);
+    if (target <= 0) return 0;
+    return (goalSaved(goal.id ?? 0) / target).clamp(0.0, 1.0);
   }
 
   List<GoalContribution> contributionsForGoal(int goalId) =>
@@ -616,6 +634,10 @@ class AppState extends ChangeNotifier {
   Future<void> deleteDebtEntry(int id) => _mutate(() => repository.deleteDebtEntry(id));
 
   Future<int> saveGoal(Goal goal) => _mutate(() => repository.saveGoal(goal));
+  Future<int> saveGoalWithItems(Goal goal, List<GoalItem> items) =>
+      _mutate(() => repository.saveGoalWithItems(goal, items));
+  Future<int> saveGoalItem(GoalItem item) => _mutate(() => repository.saveGoalItem(item));
+  Future<void> deleteGoalItem(int id) => _mutate(() => repository.deleteGoalItem(id));
   Future<void> deleteGoal(int id) => _mutate(() => repository.deleteGoal(id));
   Future<int> addContribution(GoalContribution contribution) =>
       _mutate(() => repository.addContribution(contribution));

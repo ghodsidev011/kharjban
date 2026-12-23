@@ -51,6 +51,24 @@ class Fa {
   static String toman(int value, {bool unit = true}) =>
       '${number(value)}${unit ? ' تومان' : ''}';
 
+  /// مقدار عددی (مثلاً گرم طلا یا تعداد دلار) با حداکثر سه رقم اعشار و ارقام فارسی.
+  static String quantity(double value) {
+    final rounded = (value * 1000).round() / 1000;
+    if (rounded == rounded.roundToDouble()) return number(rounded.round());
+    final text = rounded.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+    final parts = text.split('.');
+    return '${number(int.parse(parts[0]))}٫${digits(parts[1])}';
+  }
+
+  /// تجزیهٔ عدد اعشاری با ارقام فارسی/لاتین (مثلاً «۲٫۵» → 2.5). نامعتبر → null.
+  static double? parseQuantity(String input) {
+    var text = toLatinDigits(input).trim().replaceAll('٫', '.').replaceAll('٬', '').replaceAll(',', '').replaceAll(' ', '');
+    if (text.isEmpty) return null;
+    final value = double.tryParse(text);
+    if (value == null || value.isNaN || value.isInfinite) return null;
+    return value;
+  }
+
   /// مبلغ فشرده برای نمودارها: ۱٫۲ میلیون، ۸۵۰ هزار.
   static String compact(num value) {
     final abs = value.abs();

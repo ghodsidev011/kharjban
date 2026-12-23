@@ -29,7 +29,7 @@ class GoalsScreen extends StatelessWidget {
     var totalTarget = 0;
     for (final g in goals.where((g) => !g.archived)) {
       totalSaved += state.goalSaved(g.id!);
-      totalTarget += g.targetAmount;
+      totalTarget += state.goalTarget(g);
     }
     final overall = totalTarget <= 0 ? 0.0 : totalSaved / totalTarget;
 
@@ -185,10 +185,12 @@ class _GoalCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final saved = state.goalSaved(goal.id!);
+    final target = state.goalTarget(goal);
+    final itemsCount = state.itemsForGoal(goal.id!).length;
     final ratio = state.goalProgress(goal);
     final color = Color(goal.color);
-    final completed = saved >= goal.targetAmount;
-    final remaining = goal.targetAmount - saved;
+    final completed = saved >= target;
+    final remaining = target - saved;
 
     return Card(
       child: InkWell(
@@ -226,9 +228,11 @@ class _GoalCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          goal.targetDate == null
-                              ? 'بدون تاریخ سررسید'
-                              : 'هدف: ${faDate(goal.targetDate!, year: false)}',
+                          [
+                            if (goal.targetDate != null) 'هدف: ${faDate(goal.targetDate!, year: false)}'
+                            else 'بدون تاریخ سررسید',
+                            if (itemsCount > 0) '${Fa.digits(itemsCount)} قلم',
+                          ].join(' • '),
                           style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                         ),
                       ],
@@ -244,7 +248,7 @@ class _GoalCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        remaining > 0 ? '${Fa.number(remaining)} تومان مانده' : '${Fa.number(saved - goal.targetAmount)} تومان بیشتر',
+                        remaining > 0 ? '${Fa.number(remaining)} تومان مانده' : '${Fa.number(saved - target)} تومان بیشتر',
                         style: context.texts.labelSmall?.copyWith(color: context.secondaryText, fontSize: 10.5),
                       ),
                     ],
@@ -262,7 +266,7 @@ class _GoalCard extends StatelessWidget {
                   ),
                   const Spacer(),
                   Text(
-                    'هدف: ${Fa.number(goal.targetAmount)} تومان',
+                    'هدف: ${Fa.number(target)} تومان',
                     style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                   ),
                 ],

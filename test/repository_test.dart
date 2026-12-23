@@ -383,6 +383,65 @@ void main() {
         throwsA(isA<AppException>()),
       );
     });
+
+    test('قلم‌های هدف (دلار، طلا، لیر، یورو، تومان) جمع هدف را می‌سازند و روی سرور ذخیره می‌شوند', () async {
+      final goalId = await state.saveGoalWithItems(
+        const Goal(title: 'سبد دارایی', targetAmount: 0),
+        [
+          const GoalItem(goalId: 0, kind: 'gold', quantity: 10, unitPrice: 3000000),
+          const GoalItem(goalId: 0, kind: 'usd', quantity: 100, unitPrice: 60000),
+          const GoalItem(goalId: 0, kind: 'try', quantity: 50, unitPrice: 1700),
+          const GoalItem(goalId: 0, kind: 'eur', quantity: 20, unitPrice: 70000),
+          const GoalItem(goalId: 0, kind: 'rial', quantity: 500000),
+          const GoalItem(goalId: 0, kind: 'usd', quantity: 5),
+        ],
+      );
+      final goal = state.goalById(goalId)!;
+      // ۳۰ میلیون طلا + ۶ میلیون دلار + ۸۵ هزار لیر + ۱٫۴ میلیون یورو + ۵۰۰ هزار تومان؛ دلار بدون قیمت = صفر
+      expect(state.goalItemsTotal(goalId), 30000000 + 6000000 + 85000 + 1400000 + 500000);
+      expect(state.goalTarget(goal), 37985000);
+      expect(state.itemsForGoal(goalId).length, 6);
+      expect(state.itemsForGoal(goalId).firstWhere((i) => i.quantity == 10).valueToman, 30000000);
+
+      // قلم جدید بعدی و ویرایش و حذف
+      final usdNoPrice = state.itemsForGoal(goalId).last;
+      final usdId = await state.saveGoalItem(usdNoPrice.copyWith(unitPrice: 65000));
+      expect(state.goalTarget(goal), 37985000 + 5 * 65000);
+      final gold = state.itemsForGoal(goalId).firstWhere((i) => i.kind == 'gold');
+      await state.saveGoalItem(gold.copyWith(quantity: 12));
+      expect(state.goalTarget(goal), 37985000 + 5 * 65000 + 2 * 3000000);
+      await state.deleteGoalItem(usdId);
+      expect(state.goalTarget(goal), 37985000 + 2 * 3000000);
+
+      // ارزش ریال قیمت واحد نمی‌خواهد.
+      final rial = state.itemsForGoal(goalId).firstWhere((i) => i.kind == 'rial');
+      expect(rial.unitPrice, isNull);
+      expect(rial.valueToman, 500000);
+
+      // داده روی سرور ذخیره شده است و روی گوشی دوم هم می‌آید.
+      final raw = env.backend.rawData;
+      expect((raw['goals'] as List).length, 1);
+      expect((raw['goal_items'] as List).length, 5);
+      final second = MemoryBackend.fromRaw(raw);
+      final device2 = AppState(repository: FinanceRepository(second), notificationsEnabled: false);
+      await device2.init();
+      final goal2 = device2.goalById(goalId)!;
+      expect(device2.itemsForGoal(goalId).length, 5);
+      expect(device2.goalTarget(goal2), state.goalTarget(goal));
+
+      // پیشرفت بر اساس جمع قلم‌هاست.
+      await state.addContribution(GoalContribution(goalId: goalId, amount: 1000000, date: day(1405, 9, 1)));
+      expect(state.goalProgress(goal), closeTo(1000000 / state.goalTarget(goal), 1e-9));
+
+      // هدف قدیمی با مبلغ یک‌جا بدون قلم، همان مبلغ را نگه می‌دارد.
+      final legacyId = await state.saveGoal(const Goal(title: 'قدیمی', targetAmount: 2500000));
+      expect(state.goalTarget(state.goalById(legacyId)!), 2500000);
+
+      // حذف هدف، قلم‌هایش را هم پاک می‌کند.
+      await state.deleteGoal(goalId);
+      expect(state.itemsForGoal(goalId), isEmpty);
+      expect((env.backend.rawData['goal_items'] as List).length, 0);
+    });
   });
 
   group('تراکنش‌های تکرارشونده', () {

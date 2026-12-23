@@ -164,6 +164,7 @@ test('user auth, data and backups', async () => {
       debts: [{ id: 1, title: 'وام خودرو', type: 'payable', total_amount: 120000000, created_at: NOW }],
       debt_payments: [{ id: 1, debt_id: 1, amount: 10000000, date: '2026-12-01', created_at: NOW }],
       goals: [{ id: 1, title: 'سفر شمال', target_amount: 25000000, created_at: NOW }],
+      goal_items: [{ id: 1, goal_id: 1, kind: 'gold', quantity: 10, unit_price: 3000000, created_at: NOW }],
       goal_contributions: [{ id: 1, goal_id: 1, amount: 8000000, date: '2026-11-01', created_at: NOW }],
       recurring: [{ id: 1, title: 'اجارهٔ خانه', type: 'expense', amount: 28500000, active: 1 }],
     },
@@ -179,6 +180,10 @@ test('user auth, data and backups', async () => {
   assert.equal(r.data.transactions.length, 2);
   assert.equal(r.data.transactions[0].note, 'تست ناهار');
   assert.equal(r.data.debts[0].title, 'وام خودرو');
+  assert.equal(r.data.goal_items.length, 1);
+  assert.equal(r.data.goal_items[0].kind, 'gold');
+  assert.equal(r.data.goal_items[0].quantity, 10);
+  assert.equal(r.data.goal_items[0].unit_price, 3000000);
   assert.equal(r.data.settings.theme_mode, 'dark');
   assert.equal(r.data.settings.pin_hash, 'hash-value');
 
@@ -202,6 +207,7 @@ test('user auth, data and backups', async () => {
   assert.equal(r.status, 200);
   assert.match(r.text, /kharjban-backup/);
   assert.match(r.text, /تست ناهار/);
+  assert.match(r.text, /goal_items/);
   const backupJson = r.text;
 
   // clear then restore
