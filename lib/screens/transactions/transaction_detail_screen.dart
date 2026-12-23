@@ -284,7 +284,7 @@ class TransactionDetailScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'این عکس فقط روی همین گوشی نگهداری می‌شود و به سرور فرستاده نشده است.',
+                        'عکس رسید انتخاب‌شده برای این تراکنش.',
                         style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.6),
                       ),
                       const SizedBox(height: 10),

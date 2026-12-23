@@ -182,7 +182,7 @@ class _LockScreenState extends State<LockScreen> {
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            'اطلاعات شما فقط روی همین گوشی ذخیره می‌شود.',
+                            'داده‌های شما روی سرور خرج‌بان ذخیره می‌شود.',
                             style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                           ),
                         ),

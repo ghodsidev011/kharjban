@@ -558,7 +558,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     leading: _tileIcon(context, Icons.backup_outlined, AppColors.income),
                     title: Text('پشتیبان کامل (JSON)', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                     subtitle: Text(
-                      'همهٔ داده‌ها همراه عکس رسیدهای همین گوشی در یک فایل',
+                      'همهٔ داده‌ها همراه عکس رسیدها در یک فایل',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                     ),
                     trailing: _busy == 'json'
@@ -604,7 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'فایل پشتیبان شامل حساب‌ها، تراکنش‌ها، دسته‌ها، بودجه‌ها، بدهی‌ها، اهداف، موارد تکرارشونده و عکس رسیدهای ذخیره‌شده روی همین گوشی است. عکس‌های رسید فقط روی گوشی می‌مانند و به سرور فرستاده نمی‌شوند. رمز ورود در پشتیبان قرار نمی‌گیرد و پس از بازیابی، تنظیم قفل فعلی حفظ می‌شود. بازیابی، داده‌های روی سرور را جایگزین می‌کند.',
+                      'فایل پشتیبان شامل حساب‌ها، تراکنش‌ها، دسته‌ها، بودجه‌ها، بدهی‌ها، اهداف، موارد تکرارشونده و عکس رسیدها است. رمز ورود در پشتیبان قرار نمی‌گیرد و پس از بازیابی، تنظیم قفل فعلی حفظ می‌شود. بازیابی، داده‌های روی سرور را جایگزین می‌کند.',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11, height: 1.7),
                     ),
                   ),
@@ -621,7 +621,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     leading: _tileIcon(context, Icons.account_balance_wallet_rounded, AppColors.brand),
                     title: Text('خرج‌بان', style: context.texts.titleSmall?.copyWith(fontSize: 14)),
                     subtitle: Text(
-                      'نسخهٔ ۲٫۱٫۱ • مدیریت مالی شخصی آنلاین',
+                      'نسخهٔ ۲٫۱٫۳ • مدیریت مالی شخصی آنلاین',
                       style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                     ),
                   ),

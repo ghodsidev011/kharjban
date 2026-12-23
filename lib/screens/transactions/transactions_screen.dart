@@ -182,7 +182,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         child: EmptyState(
                           icon: Icons.receipt_long_rounded,
                           title: 'دفتر تراکنش‌ها خالی است',
-                          message: 'با دکمهٔ «ثبت تراکنش» اولین درآمد، هزینه یا انتقال را ثبت کنید. همه‌چیز روی همین گوشی می‌ماند.',
+                          message: 'با دکمهٔ «ثبت تراکنش» اولین درآمد، هزینه یا انتقال را ثبت کنید. همه‌چیز روی سرور ذخیره می‌شود.',
                         ),
                       ),
                     ],

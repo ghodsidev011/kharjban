@@ -126,7 +126,7 @@ class _TransactionEditorScreenState extends State<TransactionEditorScreen> {
         _receiptFile = name;
         _error = null;
       });
-      showAppSnack(context, 'عکس فقط روی همین گوشی ذخیره شد و به سرور فرستاده نمی‌شود.');
+      showAppSnack(context, 'عکس رسید اضافه شد.');
       if (previousPicked != null && previousPicked != name) {
         unawaited(ReceiptStorage.delete(previousPicked));
       }
@@ -422,7 +422,7 @@ class _TransactionEditorScreenState extends State<TransactionEditorScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'عکس رسید فقط روی همین گوشی ذخیره می‌شود و به سرور فرستاده نمی‌شود.',
+                          'عکس رسید را از گالری یا دوربین انتخاب کنید.',
                           style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5, height: 1.6),
                         ),
                         const SizedBox(height: 12),
@@ -476,7 +476,7 @@ class _TransactionEditorScreenState extends State<TransactionEditorScreen> {
                   ),
                 const SizedBox(height: 8),
                 Text(
-                  'اطلاعات این تراکنش فقط روی همین گوشی ذخیره می‌شود.',
+                  'اطلاعات این تراکنش روی سرور خرج‌بان ذخیره می‌شود.',
                   textAlign: TextAlign.center,
                   style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11),
                 ),

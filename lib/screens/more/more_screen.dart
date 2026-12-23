@@ -193,12 +193,12 @@ class MoreScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'نسخهٔ ۱٫۰٫۰ • ساخته‌شده با Flutter',
+                  'نسخهٔ ۲٫۱٫۳',
                   style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11.5),
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'بدون ثبت‌نام، بدون اینترنت؛ همهٔ داده‌ها روی همین گوشی می‌ماند.',
+                  'همهٔ داده‌ها روی سرور خرچ‌بان ذخیره می‌شود.',
                   textAlign: TextAlign.center,
                   style: context.texts.bodySmall?.copyWith(color: context.secondaryText, fontSize: 11),
                 ),

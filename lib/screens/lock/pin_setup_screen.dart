@@ -120,7 +120,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
       case _PinStep.current:
         return 'برای تغییر رمز، ابتدا رمز فعلی را وارد کنید.';
       case _PinStep.enter:
-        return 'رمز ۴ تا ۶ رقمی انتخاب کنید. این رمز روی گوشی ذخیره می‌شود و قابل بازیابی نیست.';
+        return 'رمز ۴ تا ۶ رقمی انتخاب کنید. این رمز قابل بازیابی نیست.';
       case _PinStep.confirm:
         return 'برای اطمینان، همان رمز را یک بار دیگر وارد کنید.';
     }
