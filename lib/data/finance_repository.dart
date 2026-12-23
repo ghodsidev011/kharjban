@@ -87,23 +87,32 @@ class FinanceRepository {
   bool _syncing = false;
   String? _lastSyncError;
   String? _remoteUpdatedAt;
-  Future<void> _queue = Future<void>.value();
+  bool _locked = false;
+  final List<Completer<void>> _lockWaiters = [];
 
   bool get syncing => _syncing;
   String? get lastSyncError => _lastSyncError;
   bool get loaded => _loaded;
 
   /// تغییرها پشت سر هم انجام می‌شوند تا دو ذخیرهٔ هم‌زمان دادهٔ هم را پاک نکنند.
-  Future<T> _serialized<T>(Future<T> Function() action) {
-    final completer = Completer<T>();
-    _queue = _queue.then((_) async {
-      try {
-        completer.complete(await action());
-      } catch (e, st) {
-        completer.completeError(e, st);
+  Future<T> _serialized<T>(Future<T> Function() action) async {
+    if (_locked) {
+      final wait = Completer<void>();
+      _lockWaiters.add(wait);
+      await wait.future;
+    } else {
+      _locked = true;
+    }
+    try {
+      return await action();
+    } finally {
+      if (_lockWaiters.isNotEmpty) {
+        // قفل مستقیم به نفر بعدی می‌رسد؛ _locked در همین حالت می‌ماند.
+        _lockWaiters.removeAt(0).complete();
+      } else {
+        _locked = false;
       }
-    });
-    return completer.future;
+    }
   }
 
   static Map<String, List<Map<String, dynamic>>> _emptyTables() =>
