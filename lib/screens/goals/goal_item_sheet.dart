@@ -5,7 +5,6 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/persian.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/app_widgets.dart';
-import '../../core/widgets/pickers.dart';
 import '../../data/models.dart';
 
 /// پنجرهٔ افزودن یا ویرایش یک قلم از اجزای مبلغ هدف پس‌انداز
