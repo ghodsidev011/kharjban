@@ -36,7 +36,7 @@ jobs:
         run: flutter analyze
 
       - name: Test
-        run: flutter test test/core_test.dart test/repository_test.dart test/app_flow_test.dart
+        run: flutter test test/core_test.dart test/repository_test.dart test/app_flow_test.dart test/auth_test.dart
 
       - name: Configure release signing key
         shell: bash

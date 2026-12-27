@@ -104,7 +104,9 @@ class _LoginScreenState extends State<LoginScreen> {
         _error = null;
       });
       _startCountdown(result.resendIn);
-      if (resend && mounted) {
+      if (result.alreadySent) {
+        showAppSnack(context, 'کد قبلی هنوز معتبر است. همان کد را وارد کنید.');
+      } else if (resend) {
         showAppSnack(context, 'کد تأیید دوباره فرستاده شد.');
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -112,7 +114,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e is AppException ? e.message : 'ارسال کد ممکن نشد. دوباره تلاش کنید.');
+      setState(() => _error = e is AppException ? e.message : 'ارسال کد ممکن نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -144,7 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e is AppException ? e.message : 'ورود ممکن نشد. دوباره تلاش کنید.');
+      setState(() => _error = e is AppException ? e.message : 'ورود ممکن نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

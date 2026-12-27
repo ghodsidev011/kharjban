@@ -218,6 +218,25 @@ function smsConfigured(env) {
   return null;
 }
 
+// اگر سرویس پیامک دیر جواب بدهد، درخواست نباید معلق بماند؛ بعد از ۸ ثانیه
+// قطع می‌شود تا کاربر پیام خطای روشن بگیرد و دوباره تلاش کند.
+const SMS_FETCH_TIMEOUT_MS = 8000;
+
+async function fetchSms(url, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SMS_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      throw new HttpError('سرویس پیامک دیر پاسخ داد. چند لحظه بعد دوباره تلاش کنید.', 502);
+    }
+    throw new HttpError('ارتباط با سرویس پیامک ممکن نشد. دوباره تلاش کنید.', 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sendSms(env, phone, code) {
   const mode = smsConfigured(env);
   const template = env.OTP_TEXT || 'کد ورود شما به خرج‌بان: {code}';
@@ -230,7 +249,7 @@ async function sendSms(env, phone, code) {
     form.set('text', String(code));
     form.set('to', phone);
     form.set('bodyId', String(env.MELIPAYAMAK_BODY_ID));
-    const res = await fetch('https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber', {
+    const res = await fetchSms('https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', accept: 'application/json' },
       body: form.toString(),
@@ -250,7 +269,7 @@ async function sendSms(env, phone, code) {
   }
   if (mode === 'simple') {
     const url = `https://console.melipayamak.com/api/send/simple/${encodeURIComponent(env.MELIPAYAMAK_API_KEY)}`;
-    const res = await fetch(url, {
+    const res = await fetchSms(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ from: env.MELIPAYAMAK_FROM, to: phone, text }),
@@ -348,7 +367,7 @@ async function requestOtp(request, pool, env) {
 
   const now = Date.now();
   const resendSeconds = Math.max(15, Number(env.OTP_RESEND_SECONDS || 60));
-  const ttlSeconds = Math.max(60, Number(env.OTP_TTL_SECONDS || 120));
+  const ttlSeconds = Math.max(60, Number(env.OTP_TTL_SECONDS || 300));
   const last = await dbOne(pool, `SELECT created_at FROM otp_codes WHERE phone = $1 ORDER BY id DESC LIMIT 1`, [phone]);
   if (last && now - Number(last.created_at) < resendSeconds * 1000) {
     const wait = Math.ceil((resendSeconds * 1000 - (now - Number(last.created_at))) / 1000);

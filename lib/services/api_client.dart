@@ -27,6 +27,7 @@ class OtpRequestResult {
     required this.smsConfigured,
     this.testMode = false,
     this.devCode,
+    this.alreadySent = false,
   });
 
   final String phone;
@@ -35,6 +36,9 @@ class OtpRequestResult {
   final bool smsConfigured;
   final bool testMode;
   final String? devCode;
+
+  /// سرور گفت همین چند لحظه پیش کد فرستاده شده و همان کد هنوز معتبر است.
+  final bool alreadySent;
 }
 
 class UserInfo {
@@ -174,7 +178,7 @@ class ApiClient implements ApiBackend {
 
   /// یک اتصال مشترک برای همهٔ درخواست‌ها تا هر بار دست‌دادن امن (TLS) تکرار نشود.
   late final HttpClient _http = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 12)
+    ..connectionTimeout = const Duration(seconds: 15)
     ..idleTimeout = const Duration(seconds: 45);
 
   Uri _uri(String path, [Map<String, String>? query]) {
@@ -191,12 +195,25 @@ class ApiClient implements ApiBackend {
     bool auth = true,
     Map<String, String>? query,
     Duration timeout = const Duration(seconds: 30),
+    int? maxAttempts,
+    String? bearerToken,
   }) async {
-    // خواندن (GET) بی‌خطر است و در صورت خطای موقت شبکه یک بار دیگر تلاش می‌شود.
-    final attempts = method == 'GET' ? 2 : 1;
+    // درخواست خواندنی و درخواست کد تأیید در صورت خطای موقت شبکه چند بار
+    // خودکار تلاش می‌شوند تا قطعی کوتاه اینترنت مشکلی ایجاد نکند.
+    final attempts = maxAttempts ?? (method == 'GET' ? 3 : 1);
     for (var attempt = 1; ; attempt++) {
       try {
-        return await _sendOnce(method, path, body: body, bytes: bytes, contentType: contentType, auth: auth, query: query, timeout: timeout);
+        return await _sendOnce(
+          method,
+          path,
+          body: body,
+          bytes: bytes,
+          contentType: contentType,
+          auth: auth,
+          query: query,
+          timeout: timeout,
+          bearerToken: bearerToken,
+        );
       } on ApiException catch (e) {
         final transient = e.status == null || e.status! >= 500;
         if (attempt >= attempts || !transient) rethrow;
@@ -214,11 +231,14 @@ class ApiClient implements ApiBackend {
     bool auth = true,
     Map<String, String>? query,
     Duration timeout = const Duration(seconds: 30),
+    String? bearerToken,
   }) async {
     try {
-      final request = await _http.openUrl(method, _uri(path, query)).timeout(const Duration(seconds: 12));
+      final request = await _http.openUrl(method, _uri(path, query)).timeout(const Duration(seconds: 15));
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      if (auth) {
+      if (bearerToken != null && bearerToken.isNotEmpty) {
+        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearerToken');
+      } else if (auth) {
         final token = await _tokens.read();
         if (token != null && token.isNotEmpty) {
           request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
@@ -241,15 +261,17 @@ class ApiClient implements ApiBackend {
       }
       return _RawResponse(response.statusCode, builder.takeBytes(), response.headers);
     } on SocketException {
-      throw const ApiException('ارتباط با سرور برقرار نشد. اتصال اینترنت خود را بررسی کنید.');
+      throw const ApiException('به سرور خرج‌بان وصل نشدیم. اتصال اینترنت خود را بررسی کنید و دوباره تلاش کنید.');
     } on HandshakeException {
       throw const ApiException('ارتباط امن با سرور برقرار نشد. دوباره تلاش کنید.');
     } on TimeoutException {
-      throw const ApiException('سرور دیر پاسخ داد. دوباره تلاش کنید.');
+      throw const ApiException('سرور خرج‌بان دیر پاسخ داد. دوباره تلاش کنید.');
+    } on HttpException {
+      throw const ApiException('ارتباط با سرور خرج‌بان قطع شد. دوباره تلاش کنید.');
     } on ApiException {
       rethrow;
     } catch (_) {
-      throw const ApiException('ارتباط با سرور برقرار نشد. دوباره تلاش کنید.');
+      throw const ApiException('به سرور خرج‌بان وصل نشدیم. دوباره تلاش کنید.');
     }
   }
 
@@ -285,20 +307,49 @@ class ApiClient implements ApiBackend {
 
   @override
   Future<OtpRequestResult> requestOtp(String phone) async {
-    final res = _json(await _send('POST', '/api/auth/request-otp', body: {'phone': phone}, auth: false));
-    return OtpRequestResult(
-      phone: (res['phone'] ?? phone).toString(),
-      resendIn: (res['resend_in'] as num?)?.toInt() ?? 60,
-      expiresIn: (res['expires_in'] as num?)?.toInt() ?? 120,
-      smsConfigured: res['sms_configured'] == true,
-      testMode: res['test_mode'] == true,
-      devCode: res['dev_code']?.toString(),
-    );
+    try {
+      final res = _json(await _send(
+        'POST',
+        '/api/auth/request-otp',
+        body: {'phone': phone},
+        auth: false,
+        timeout: const Duration(seconds: 40),
+        maxAttempts: 3,
+      ));
+      return OtpRequestResult(
+        phone: (res['phone'] ?? phone).toString(),
+        resendIn: (res['resend_in'] as num?)?.toInt() ?? 60,
+        expiresIn: (res['expires_in'] as num?)?.toInt() ?? 300,
+        smsConfigured: res['sms_configured'] == true,
+        testMode: res['test_mode'] == true,
+        devCode: res['dev_code']?.toString(),
+      );
+    } on ApiException catch (e) {
+      // اگر درست پیش از این کد فرستاده شده و هنوز مهلت ارسال دوباره نرسیده،
+      // همان کد معتبر است. به جای خطا، کاربر به مرحلهٔ وارد کردن کد می‌رود.
+      final wait = e.retryAfter;
+      if (e.status == 429 && wait != null && wait > 0) {
+        return OtpRequestResult(
+          phone: phone,
+          resendIn: wait,
+          expiresIn: 300,
+          smsConfigured: true,
+          alreadySent: true,
+        );
+      }
+      rethrow;
+    }
   }
 
   @override
   Future<UserInfo> verifyOtp(String phone, String code) async {
-    final res = _json(await _send('POST', '/api/auth/verify-otp', body: {'phone': phone, 'code': code}, auth: false));
+    final res = _json(await _send(
+      'POST',
+      '/api/auth/verify-otp',
+      body: {'phone': phone, 'code': code},
+      auth: false,
+      maxAttempts: 2,
+    ));
     final token = (res['token'] ?? '').toString();
     if (token.isEmpty) throw const ApiException('پاسخ سرور کامل نبود. دوباره تلاش کنید.');
     await _tokens.write(token);
@@ -327,12 +378,25 @@ class ApiClient implements ApiBackend {
 
   @override
   Future<void> logout() async {
+    String? token;
     try {
-      await _send('POST', '/api/auth/logout', body: const {});
-    } on ApiException {
-      // خروج محلی در هر حال انجام می‌شود.
-    } finally {
+      token = await _tokens.read();
+      // توکن همین حالا پاک می‌شود تا ورود دوبارهٔ سریع آسیب نبیند.
       await _tokens.clear();
+      if (token == null || token.isEmpty) return;
+      await _send(
+        'POST',
+        '/api/auth/logout',
+        body: const {},
+        auth: false,
+        bearerToken: token,
+        timeout: const Duration(seconds: 5),
+        maxAttempts: 1,
+      );
+    } on ApiException {
+      // خروج محلی در هر حال انجام شده است؛ باطل کردن نشست روی سرور اختیاری است.
+    } catch (_) {
+      // همان دلیل بالا.
     }
   }
 

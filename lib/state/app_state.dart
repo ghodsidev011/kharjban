@@ -44,6 +44,7 @@ class AppState extends ChangeNotifier {
   String? _loadError;
   bool _loggedIn = false;
   bool _needsName = false;
+  bool _freshLogin = false;
   UserInfo? _user;
 
   bool get loading => _loading;
@@ -53,6 +54,12 @@ class AppState extends ChangeNotifier {
   /// بعد از تأیید کد، اگر نام نمایشی ثبت نشده باشد، از کاربر پرسیده می‌شود.
   bool get needsName => _loggedIn && _needsName;
   UserInfo? get user => _user;
+
+  /// ورود همین حالا با کد پیامکی انجام شده است؛ قفل رمز نباید دوباره پرسیده شود.
+  bool get freshLogin => _freshLogin;
+  void consumeFreshLogin() {
+    _freshLogin = false;
+  }
   String get phone => _user?.phone ?? '';
   bool get syncing => repository.syncing;
 
@@ -63,6 +70,7 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     _loading = true;
     _loadError = null;
+    _freshLogin = false;
     notifyListeners();
     try {
       await repository.init();
@@ -135,6 +143,7 @@ class AppState extends ChangeNotifier {
       final user = await repository.backend.verifyOtp(phone, code);
       _user = user;
       _loggedIn = true;
+      _freshLogin = true;
       _needsName = user.name.trim().isEmpty;
       _loadError = null;
       repository.clear();
@@ -172,16 +181,23 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    try {
-      await repository.backend.logout();
-    } finally {
-      repository.clear();
-      _loggedIn = false;
-      _needsName = false;
-      _user = null;
-      _applyEmpty();
-      notifyListeners();
-    }
+    // اول صفحهٔ ورود را فوری نشان بده تا رابط کاربری قفل نشود؛ پاک‌سازی دادهٔ
+    // محلی همین حالا و باطل کردن نشست روی سرور در پس‌زمینه انجام می‌شود.
+    final backend = repository.backend;
+    repository.clear();
+    _loggedIn = false;
+    _needsName = false;
+    _freshLogin = false;
+    _user = null;
+    _applyEmpty();
+    notifyListeners();
+    unawaited(() async {
+      try {
+        await backend.logout();
+      } catch (_) {
+        // خروج محلی انجام شده است؛ اگر شبکه در دسترس نبود، مهم نیست.
+      }
+    }());
   }
 
   /// همگام‌سازی: گرفتن دوبارهٔ داده‌ها از سرور (مثلاً تغییرات گوشی دیگر).
@@ -205,6 +221,7 @@ class AppState extends ChangeNotifier {
     repository.clear();
     _loggedIn = false;
     _needsName = false;
+    _freshLogin = false;
     _user = null;
     _applyEmpty();
     notifyListeners();

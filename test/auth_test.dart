@@ -1,11 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kharjban/app.dart';
+import 'package:kharjban/data/finance_repository.dart';
 import 'package:kharjban/data/models.dart';
 import 'package:kharjban/state/app_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'support/test_helpers.dart';
+
+/// سرور آزمایشی که پاسخ خروجش تا آزاد شدن درگاه معلق می‌ماند.
+class _SlowLogoutBackend extends MemoryBackend {
+  final Completer<void> _gate = Completer<void>();
+
+  void release() {
+    if (!_gate.isCompleted) _gate.complete();
+  }
+
+  @override
+  Future<void> logout() async {
+    await _gate.future;
+    await super.logout();
+  }
+}
 
 /// تست ورود آنلاین با شمارهٔ موبایل و کد پیامکی و پشتیبان آنلاین.
 void main() {
@@ -173,5 +191,61 @@ void main() {
     await env.state.refreshFromServer();
     expect(env.state.transactions.length, 2);
     expect(env.state.transactions.any((t) => t.note == 'از گوشی دیگر'), isTrue);
+  });
+
+  test('خروج از حساب فوری است و منتظر پاسخ سرور نمی‌ماند', () async {
+    final backend = _SlowLogoutBackend();
+    final state = AppState(repository: FinanceRepository(backend), notificationsEnabled: false);
+    await state.init();
+    expect(state.loggedIn, isTrue);
+
+    final watch = Stopwatch()..start();
+    await state.logout();
+    watch.stop();
+
+    expect(state.loggedIn, isFalse);
+    expect(state.accounts, isEmpty);
+    expect(watch.elapsedMilliseconds, lessThan(500));
+    backend.release();
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  testWidgets('بعد از خروج و ورود دوباره با کد پیامکی، رمز ۴ رقمی پرسیده نمی‌شود', (tester) async {
+    env = await TestEnv.create();
+    await env.state.enableLock('1234');
+    await pumpApp(tester);
+
+    // با باز شدن برنامه روی نشست قبلی، قفل رمز پرسیده می‌شود.
+    expect(find.textContaining('رمز ۴ رقمی'), findsOneWidget);
+
+    // خروج از حساب بدون پرسیدن رمز.
+    await env.state.logout();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ورود به حساب'), findsOneWidget);
+
+    // ورود دوباره فقط با شماره و کد پیامکی.
+    await tester.enterText(find.byType(TextField).first, '۰۹۱۲۳۴۵۶۷۸۹');
+    await tester.tap(find.text('دریافت کد تأیید'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byType(TextField).first, '123456');
+    await tester.tap(find.text('ورود به خرج‌بان'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // نام نمایشی اختیاری است؛ اگر پرسیده شد رد می‌کنیم.
+    if (find.text('اسم شما چیست؟').evaluate().isNotEmpty) {
+      await tester.tap(find.text('رد کردن و ورود با نام «کاربر»'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    expect(env.state.loggedIn, isTrue);
+    expect(env.state.lockEnabled, isTrue);
+    expect(find.textContaining('رمز ۴ رقمی'), findsNothing);
+    expect(find.text('ثبت تراکنش'), findsWidgets);
   });
 }

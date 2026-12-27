@@ -78,9 +78,11 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     if (state.loggedIn && !_wasLoggedIn) {
-      // ورود تازه: اگر قفل رمز فعال است، ابتدا رمز پرسیده شود.
+      // قفل رمز فقط وقتی پرسیده می‌شود که نشست قبلی با باز شدن برنامه بازیابی
+      // شده باشد. ورود تازه با کد پیامکی نیاز به رمز ۴ رقمی ندارد.
       _wasLoggedIn = true;
-      _locked = state.lockEnabled;
+      _locked = state.lockEnabled && !state.freshLogin;
+      state.consumeFreshLogin();
     } else if (!state.loggedIn && _wasLoggedIn) {
       _wasLoggedIn = false;
       _locked = false;
